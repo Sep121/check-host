@@ -336,6 +336,7 @@ var TOOL_TITLES = {
 var SHARE_LINK_RE = /^(vless|vmess|trojan|ss):\/\//i;
 
 function switch_tool(tool, btn) {
+  if (!live.available && location.protocol !== 'file:') return;
   var btns = document.querySelectorAll('.buttons-old .action_btn');
   for (var i = 0; i < btns.length; i++) btns[i].classList.remove('active_btn');
   btn.classList.add('active_btn');
@@ -360,6 +361,8 @@ function switch_tool(tool, btn) {
       var thX = document.querySelector('table.ping thead th[data-col="location"]');
       thX.classList.add('dir-u');
       sort_state = { col: 'location', dir: 'u' };
+      if (!confirm('Approved nodes will receive your full configuration, including credentials. The endpoint will appear on the public report. Continue?')) return;
+      document.getElementById('hostip').value = '';
       run_check('xray', uri, 0);
       return;
     }
@@ -426,18 +429,27 @@ function fill_info() {
 /* ---------- boot ---------- */
 
 document.addEventListener('DOMContentLoaded', async function () {
-  if (await detect_live()) {
-    await boot_live();
-  } else {
-    // offline demo: simulated data, works from file://
+  if (location.protocol === 'file:') {
+    var banner = document.createElement('strong');
+    banner.textContent = 'Demo Mode — Simulated Results';
+    document.body.prepend(banner);
     build_table();
     start_fill('ping');
+  } else if (await detect_live()) {
+    await boot_live();
+  } else {
+    show_live_error('Service unavailable. No checks have been run.');
+    var retry = document.createElement('button');
+    retry.textContent = 'Retry';
+    retry.onclick = function () { location.reload(); };
+    document.querySelector('#nodes_tbody td').appendChild(retry);
   }
 });
 
 /* ---------- live mode (talks to the Go backend when served by it) ---------- */
 
 var live = {
+  generation: 0,
   available: false,
   checkId: null,
   pollTimer: null,
@@ -450,8 +462,15 @@ var live = {
 
 function api(path, opts) {
   return fetch(path, opts).then(function (r) {
-    return r.json().then(function (j) {
-      if (!r.ok) throw new Error(j && j.error ? j.error : 'HTTP ' + r.status);
+    return r.json().catch(function () {
+      if (r.ok) throw new Error('Invalid server response');
+      return null;
+    }).then(function (j) {
+      if (!r.ok) {
+        var err = new Error(j && j.error ? j.error : 'HTTP ' + r.status);
+        err.status = r.status;
+        throw err;
+      }
       return j;
     });
   });
@@ -500,19 +519,21 @@ function escapeHtml(s) {
 function run_check(tool, target, port) {
   clear_live();
   live.tool = tool;
-  live.target = target;
+  var generation = live.generation;
+  live.target = tool === 'xray' ? 'Private configuration' : target;
   live.port = port || 0;
-  set_live_title(tool, target, live.port);
+  set_live_title(tool, live.target, live.port);
 
   api('/api/check', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ probe: tool, target: target, port: live.port })
   }).then(function (resp) {
+    if (generation !== live.generation) return;
     live.checkId = resp.request_id;
     poll_report();
   }).catch(function (e) {
-    show_live_error(e.message);
+    if (generation === live.generation) show_live_error(e.message);
   });
 }
 
@@ -523,6 +544,7 @@ function load_report(id) {
 }
 
 function clear_live() {
+  live.generation++;
   if (live.pollTimer) { clearTimeout(live.pollTimer); live.pollTimer = null; }
   live.checkId = null;
   live.rows = {};
@@ -531,15 +553,22 @@ function clear_live() {
   render_xray_banner(null);
 }
 
-function poll_report(immediate) {
+function poll_report(immediate, failures = 0) {
+  var generation = live.generation;
   live.pollTimer = setTimeout(function () {
-    api('/api/check/' + live.checkId).then(function (rep) {
+    api('/api/check/' + encodeURIComponent(live.checkId)).then(function (rep) {
+      if (generation !== live.generation) return;
       render_report(rep);
       if (rep.check && rep.check.status !== 'done') poll_report();
-    }).catch(function () {
-      poll_report(); // transient error — keep polling
+    }).catch(function (e) {
+      if (generation !== live.generation) return;
+      if (failures >= 4 || (e.status >= 400 && e.status < 500 && e.status !== 429)) {
+        show_live_error(e.message);
+        return;
+      }
+      poll_report(false, failures + 1);
     });
-  }, immediate ? 0 : 1200);
+  }, immediate ? 0 : 1200 * Math.pow(2, failures));
 }
 
 function render_report(rep) {
@@ -547,7 +576,7 @@ function render_report(rep) {
     // permalink views (load_report) never ran switch_tool: take the
     // formatter set from the report's own probe
     live.tool = rep.check.probe;
-    set_live_title(rep.check.probe, rep.check.target, live.port);
+    set_live_title(live.tool, live.tool === 'xray' ? 'Private configuration' : rep.check.target, live.port);
   }
   if (rep.check && rep.check.probe === 'xray') {
     live.xrayMeta = rep.check.xray || null;
@@ -714,8 +743,11 @@ function show_live_error(msg) {
 }
 
 function show_fleet_info(btn) {
+  clear_live();
+  var generation = live.generation;
   set_live_title('info', 'connected nodes', 0);
   api('/api/nodes').then(function (list) {
+    if (generation !== live.generation) return;
     if (!list.length) {
       show_live_error('No active nodes yet — be the first to donate one!');
       return;
@@ -730,5 +762,5 @@ function show_fleet_info(btn) {
     }
     document.getElementById('nodes_tbody').innerHTML =
       '<tr><th class="pl-1">#</th><th class="pl-1">Location</th><th class="pl-1">ISP</th><th class="pl-1">ASN</th></tr>' + html;
-  }).catch(function (e) { show_live_error(e.message); });
+  }).catch(function (e) { if (generation === live.generation) show_live_error(e.message); });
 }

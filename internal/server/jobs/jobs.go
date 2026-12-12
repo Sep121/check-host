@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net"
 	"sort"
@@ -38,9 +37,10 @@ var ErrNoNodes = errors.New("no connected nodes can run this check right now —
 
 // Dispatcher owns the check lifecycle.
 type Dispatcher struct {
-	store *store.Store
-	hub   *hub.Hub
-	gr    *geo.Resolver
+	lifecycle sync.Mutex // serializes fanout with results and deadline callbacks
+	store     *store.Store
+	hub       *hub.Hub
+	gr        *geo.Resolver
 
 	mu      sync.Mutex
 	watched map[string]bool // checks whose deadline timer is armed
@@ -49,6 +49,9 @@ type Dispatcher struct {
 // New wires a dispatcher to hub, store and the geo resolver.
 func New(st *store.Store, h *hub.Hub, gr *geo.Resolver) *Dispatcher {
 	d := &Dispatcher{store: st, hub: h, gr: gr, watched: map[string]bool{}}
+	if err := st.RecoverChecks(); err != nil {
+		log.Printf("jobs: recovery failed: %v", err)
+	}
 	h.SetResultHandler(d.onResult)
 	return d
 }
@@ -92,7 +95,11 @@ func (d *Dispatcher) Create(probe, target string, port, maxNodes int, includeTri
 	}
 	if probe == proto.ProbeXray {
 		d.attachXrayMeta(&check, target)
+		check = sanitizeXrayCheck(check)
 	}
+	// Serialize assignment with result acceptance, never with DNS or geo lookups.
+	d.lifecycle.Lock()
+	defer d.lifecycle.Unlock()
 	if err := d.store.PutCheck(check); err != nil {
 		return check, nil, err
 	}
@@ -117,10 +124,14 @@ func (d *Dispatcher) Create(probe, target string, port, maxNodes int, includeTri
 			d.store.PutTask(id, c.ID, store.TaskRow{NodeID: c.ID, TaskID: task.TaskID, Status: "error"})
 			continue
 		}
-		_ = d.store.PutTask(id, c.ID, store.TaskRow{NodeID: c.ID, TaskID: task.TaskID, Status: "sent"})
+		_, _ = d.store.TransitionTask(id, c.ID, task.TaskID, "sent", nil, false)
 		assigned = append(assigned, c.ID)
 	}
 
+	d.maybeFinish(id)
+	if len(assigned) == 0 {
+		return check, nil, ErrNoNodes
+	}
 	d.armDeadline(id, deadline)
 	return check, assigned, nil
 }
@@ -131,7 +142,7 @@ func (d *Dispatcher) Create(probe, target string, port, maxNodes int, includeTri
 func (d *Dispatcher) attachXrayMeta(check *store.Check, target string) {
 	cfg, err := xray.ParseShareLink(target)
 	if err != nil {
-		log.Printf("jobs: xray meta parse failed: %v", err)
+		log.Print("jobs: xray metadata unavailable")
 		return
 	}
 	ip := ""
@@ -148,7 +159,6 @@ func (d *Dispatcher) attachXrayMeta(check *store.Check, target string) {
 		Port:     cfg.Port,
 		IP:       ip,
 		Location: loc,
-		Remark:   cfg.Remark,
 	}
 }
 
@@ -177,85 +187,42 @@ func DisplayTarget(c store.Check) string {
 }
 
 // xrayDisplay renders a safe display target for xray checks: the config's
-// protocol://host:port plus remark, never the link's UUID/password. The
-// full share link stays only in the stored check and is not exposed via
-// the public GET report.
+// protocol://host:port, never the link's credentials or freeform remark.
 func xrayDisplay(meta *store.XrayServer, fallback string) string {
-	if meta == nil || meta.Host == "" {
-		return fallback
-	}
-	out := fmt.Sprintf("%s://%s:%d", meta.Protocol, meta.Host, meta.Port)
-	if meta.Remark != "" {
-		out += "#" + meta.Remark
-	}
-	return out
+	return safeXrayDisplay(meta, fallback)
 }
 
 // onResult consumes one node result.
 func (d *Dispatcher) onResult(nodeID string, res proto.TaskResult) {
-	tasks, err := d.store.GetTasks(res.CheckID)
+	d.lifecycle.Lock()
+	defer d.lifecycle.Unlock()
+	check, err := d.store.GetCheck(res.CheckID)
 	if err != nil {
 		return
 	}
-	var existing *store.TaskRow
-	for i := range tasks {
-		if tasks[i].NodeID == nodeID {
-			existing = &tasks[i]
-			break
-		}
+	if check.Probe == proto.ProbeXray {
+		res = sanitizeXrayResult(res)
 	}
-	if existing == nil {
-		return // unknown/stale task (node reconnected mid-check, ...)
-	}
-
 	status := "done"
 	if !res.OK {
 		status = "error"
 	}
-	buf, _ := json.Marshal(res)
-	existing.Status = status
-	existing.ResultJSON = buf
-	_ = d.store.PutTask(res.CheckID, nodeID, *existing)
-
-	d.bumpNode(nodeID, res.OK)
+	buf, err := json.Marshal(res)
+	if err != nil {
+		return
+	}
+	accepted, err := d.store.TransitionTask(res.CheckID, nodeID, res.TaskID, status, buf, res.OK)
+	if err != nil || !accepted {
+		return
+	}
+	d.hub.ReleaseTask(nodeID, res.TaskID)
 	d.maybeFinish(res.CheckID)
 }
 
-// bumpNode counts successful tasks and promotes trial nodes to active.
-func (d *Dispatcher) bumpNode(nodeID string, ok bool) {
-	if !ok {
-		return
-	}
-	n, err := d.store.GetNode(nodeID)
-	if err != nil {
-		return
-	}
-	n.TasksDone++
-	if n.Status == "trial" && n.TasksDone >= trialPromotion {
-		n.Status = "active"
-		log.Printf("jobs: node %s promoted to active", nodeID[:8])
-	}
-	n.LastSeen = time.Now().UTC()
-	_ = d.store.PutNode(n)
-}
-
 func (d *Dispatcher) maybeFinish(checkID string) {
-	check, err := d.store.GetCheck(checkID)
-	if err != nil || check.Status != "in-progress" {
-		return
+	if _, err := d.store.FinishCheck(checkID, false); err != nil {
+		log.Printf("jobs: finish failed: %v", err)
 	}
-	tasks, err := d.store.GetTasks(checkID)
-	if err != nil {
-		return
-	}
-	for _, t := range tasks {
-		if t.Status == "pending" || t.Status == "sent" {
-			return
-		}
-	}
-	check.Status = "done"
-	_ = d.store.PutCheck(check)
-	log.Printf("jobs: check %s done (%d node results)", checkID[:8], len(tasks))
 }
 
 func (d *Dispatcher) armDeadline(checkID string, deadline time.Duration) {
@@ -268,24 +235,15 @@ func (d *Dispatcher) armDeadline(checkID string, deadline time.Duration) {
 	d.mu.Unlock()
 
 	time.AfterFunc(deadline, func() {
-		check, err := d.store.GetCheck(checkID)
-		if err != nil || check.Status != "in-progress" {
-			d.mu.Lock()
-			delete(d.watched, checkID)
-			d.mu.Unlock()
-			return
+		d.lifecycle.Lock()
+		defer d.lifecycle.Unlock()
+		tasks, err := d.store.FinishCheck(checkID, true)
+		if err != nil {
+			log.Printf("jobs: expiry failed: %v", err)
 		}
-		tasks, _ := d.store.GetTasks(checkID)
-		for _, t := range tasks {
-			if t.Status == "pending" || t.Status == "sent" {
-				t.Status = "timeout"
-				_ = d.store.PutTask(checkID, t.NodeID, t)
-				d.hub.ReleaseTask(t.NodeID)
-			}
+		for _, task := range tasks {
+			d.hub.ReleaseTask(task.NodeID, task.TaskID)
 		}
-		check.Status = "done"
-		_ = d.store.PutCheck(check)
-		log.Printf("jobs: check %s deadline reached, marked done", checkID[:8])
 		d.mu.Lock()
 		delete(d.watched, checkID)
 		d.mu.Unlock()
@@ -301,7 +259,7 @@ func (d *Dispatcher) Get(checkID string) (*Report, error) {
 	if check.Probe == proto.ProbeXray {
 		// the GET report is public (permalink): show the config's server
 		// endpoint, not the share link with its credentials
-		check.Target = xrayDisplay(check.Xray, check.Target)
+		check = sanitizeXrayCheck(check)
 	}
 	tasks, err := d.store.GetTasks(checkID)
 	if err != nil {
@@ -317,6 +275,9 @@ func (d *Dispatcher) Get(checkID string) (*Report, error) {
 		if t.ResultJSON != nil {
 			var res proto.TaskResult
 			if json.Unmarshal(t.ResultJSON, &res) == nil {
+				if check.Probe == proto.ProbeXray {
+					res = sanitizeXrayResult(res)
+				}
 				nr.OK = res.OK
 				nr.Error = res.Error
 				nr.Data = res.Data
@@ -338,8 +299,8 @@ func (d *Dispatcher) Get(checkID string) (*Report, error) {
 
 // Report is the API payload for one check.
 type Report struct {
-	Check store.Check   `json:"check"`
-	Nodes []NodeResult  `json:"nodes"`
+	Check store.Check  `json:"check"`
+	Nodes []NodeResult `json:"nodes"`
 }
 
 // NodeResult is one node's contribution to a report.

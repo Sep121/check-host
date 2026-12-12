@@ -2,14 +2,15 @@
 package hub
 
 import (
-	"crypto/sha256"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -49,8 +50,9 @@ type NodeConn struct {
 
 // Hub keeps the registry of live connections.
 type Hub struct {
-	mu    sync.RWMutex
-	conns map[string]*NodeConn
+	assignments map[string]*NodeConn // task identity retains its original socket
+	mu          sync.RWMutex
+	conns       map[string]*NodeConn
 
 	store   *store.Store
 	geo     *geo.Resolver
@@ -71,9 +73,9 @@ var upgrader = websocket.Upgrader{
 // New creates the hub.
 func New(st *store.Store, gr *geo.Resolver) *Hub {
 	return &Hub{
-		conns:  map[string]*NodeConn{},
-		store:  st,
-		geo:    gr,
+		conns: map[string]*NodeConn{},
+		store: st,
+		geo:   gr,
 	}
 }
 
@@ -120,6 +122,15 @@ type NodeInfo struct {
 	Busy     int            `json:"busy"`
 }
 
+func approvedXrayNode(id, list string) bool {
+	for _, entry := range strings.Split(list, ",") {
+		if id != "" && strings.TrimSpace(entry) == id {
+			return true
+		}
+	}
+	return false
+}
+
 // PickNodes returns up to n connected nodes supporting the probe,
 // preferring idle ones, skipping banned and (optionally) trial nodes.
 func (h *Hub) PickNodes(probe string, n int, includeTrial bool) []*NodeConn {
@@ -127,8 +138,12 @@ func (h *Hub) PickNodes(probe string, n int, includeTrial bool) []*NodeConn {
 	defer h.mu.RUnlock()
 
 	var candidates []*NodeConn
+	approved := os.Getenv("XRAY_TRUSTED_NODE_IDS")
 	for _, c := range h.conns {
-		if !c.Capabilities[probe] {
+		if probe == proto.ProbeXray && !approvedXrayNode(c.ID, approved) {
+			continue
+		}
+		if c.Busy >= 4 || !c.Capabilities[probe] {
 			continue
 		}
 		st, err := h.store.GetNode(c.ID)
@@ -153,11 +168,21 @@ func (h *Hub) SendTask(c *NodeConn, task proto.Task) bool {
 	if err != nil {
 		return false
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.conns[c.ID] != c || c.Busy >= 4 {
+		return false
+	}
+	if h.assignments == nil {
+		h.assignments = make(map[string]*NodeConn)
+	}
+	if _, exists := h.assignments[task.TaskID]; exists {
+		return false
+	}
 	select {
 	case c.send <- buf:
-		h.mu.Lock()
 		c.Busy++
-		h.mu.Unlock()
+		h.assignments[task.TaskID] = c
 		return true
 	default:
 		return false
@@ -165,12 +190,17 @@ func (h *Hub) SendTask(c *NodeConn, task proto.Task) bool {
 }
 
 // ReleaseTask marks a node slot free after its task finished.
-func (h *Hub) ReleaseTask(nodeID string) {
+func (h *Hub) ReleaseTask(nodeID string, taskIDs ...string) {
 	h.mu.Lock()
-	if c, ok := h.conns[nodeID]; ok && c.Busy > 0 {
-		c.Busy--
+	defer h.mu.Unlock()
+	for _, taskID := range taskIDs {
+		if c := h.assignments[taskID]; c != nil && c.ID == nodeID {
+			delete(h.assignments, taskID)
+			if c.Busy > 0 {
+				c.Busy--
+			}
+		}
 	}
-	h.mu.Unlock()
 }
 
 // HandleWS upgrades and serves one node connection until it drops.
@@ -227,7 +257,6 @@ func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request) {
 		if res.Type != proto.TypeResult || res.TaskID == "" {
 			continue
 		}
-		h.ReleaseTask(nodeConn.ID)
 		h.mu.RLock()
 		sink := h.resultSink
 		h.mu.RUnlock()

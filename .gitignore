@@ -29,3 +29,4 @@ client-android/.kotlin/
 node.pid
 node.log
 *.pid
+/.go-cache/

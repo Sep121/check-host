@@ -3,14 +3,18 @@
 package main
 
 import (
+	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/sinaspooler/check-host/internal/server/geo"
@@ -87,18 +91,21 @@ func main() {
 			return
 		}
 		var req struct {
-			Probe     string `json:"probe"`
-			Target    string `json:"target"`
-			Port      int    `json:"port"`
-			MaxNodes  int    `json:"max_nodes"`
+			Probe    string `json:"probe"`
+			Target   string `json:"target"`
+			Port     int    `json:"port"`
+			MaxNodes int    `json:"max_nodes"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			httpError(w, http.StatusBadRequest, "bad json")
+		if !decodeRequest(w, r, &req) {
 			return
 		}
 		check, assigned, err := d.Create(req.Probe, strings.TrimSpace(req.Target), req.Port, req.MaxNodes, true)
 		if err != nil {
-			httpError(w, http.StatusBadRequest, err.Error())
+			if errors.Is(err, jobs.ErrNoNodes) {
+				httpError(w, http.StatusServiceUnavailable, "no eligible nodes available for this check")
+				return
+			}
+			httpError(w, http.StatusBadRequest, "unable to create check; verify the request")
 			return
 		}
 		// xray targets carry credentials: log the masked display form
@@ -106,7 +113,7 @@ func main() {
 		writeJSON(w, map[string]any{
 			"request_id":    check.ID,
 			"probe":         check.Probe,
-			"target":        check.Target,
+			"target":        jobs.DisplayTarget(check),
 			"expected":      len(assigned),
 			"permanent_url": "/?report=" + check.ID,
 			"xray":          check.Xray,
@@ -125,7 +132,7 @@ func main() {
 				httpError(w, http.StatusNotFound, "check not found")
 				return
 			}
-			httpError(w, http.StatusInternalServerError, err.Error())
+			httpError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}
 		writeJSON(w, rep)
@@ -139,7 +146,7 @@ func main() {
 		}
 		all, err := st.AllNodes()
 		if err != nil {
-			httpError(w, http.StatusInternalServerError, err.Error())
+			httpError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}
 		writeJSON(w, all)
@@ -171,7 +178,7 @@ func main() {
 			return
 		}
 		if err := st.PutNode(n); err != nil {
-			httpError(w, http.StatusInternalServerError, err.Error())
+			httpError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}
 		writeJSON(w, n)
@@ -188,9 +195,25 @@ func main() {
 	})
 
 	log.Printf("server listening on %s (web=%s db=%s)", *addr, *webDir, *dbPath)
-	if err := http.ListenAndServe(*addr, mux); err != nil {
-		log.Fatal(err)
+	srv := newHTTPServer(*addr, limitChecks(mux))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			log.Printf("http shutdown: %v", err)
+			_ = srv.Close()
+		}
+	}()
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Printf("http server: %v", err)
 	}
+	stop()
+	<-shutdownDone
 }
 
 func adminOK(r *http.Request) bool {
@@ -198,11 +221,7 @@ func adminOK(r *http.Request) bool {
 		return false
 	}
 	tok := r.Header.Get("X-Admin-Token")
-	if tok == "" {
-		// convenience: allow ?token= too for simple curl use
-		tok = r.URL.Query().Get("token")
-	}
-	return tok == *adminToken
+	return subtle.ConstantTimeCompare([]byte(tok), []byte(*adminToken)) == 1
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

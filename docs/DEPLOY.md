@@ -65,6 +65,11 @@ WantedBy=multi-user.target
 The flags map 1:1 to `cmd/server` (`-addr` listen address, `-db` bbolt file,
 `-web` static UI directory; `-admin-token` defaults to `$ADMIN_TOKEN`).
 
+When upgrading an existing install, keep the existing database file and
+service logs if you need their history. The database contains node records
+and reports; removing it starts the server with an empty database. The
+installer does not migrate or delete existing data during a normal upgrade.
+
 ### OpenRC script (Alpine — installed automatically)
 
 `/etc/init.d/check-host-server`:
@@ -107,6 +112,25 @@ curl -H "X-Admin-Token: $ADMIN_TOKEN" -X POST http://127.0.0.1:8437/admin/api/no
 
 If `ADMIN_TOKEN` is empty, every admin request is rejected (`adminOK` refuses
 to authenticate against an empty token), while the public API keeps working.
+Admin authentication reads `X-Admin-Token` from the request header only; a
+token in a URL, query string, or request body is not accepted. Avoid putting
+the token in URLs, where it can be recorded in access logs and browser history.
+
+### Enable Xray checks only for trusted nodes
+
+Set `XRAY_TRUSTED_NODE_IDS` in the **server's** environment to a
+comma-separated list of the full node IDs approved to run Xray checks. Include
+the full ID for every approved node; an empty or unset list disables Xray
+checks for all nodes.
+
+```sh
+XRAY_TRUSTED_NODE_IDS=full-node-id-1,full-node-id-2
+```
+
+For example, add the setting to `/etc/default/check-host-server` and restart
+the server. Find node IDs in the admin node list in section 3. This allowlist
+only controls Xray task assignment; it does not bypass the node's normal
+status and capability checks.
 
 ## 4. Geo-IP lookups behind censored networks (CH_GEO_PROXY)
 
@@ -164,6 +188,12 @@ reload` on Alpine). The address you give to donated nodes is:
 ```
 wss://your-domain.example/ws/node
 ```
+
+The public `POST /api/check` endpoint allows 10 requests per minute per direct
+peer IP. Behind a reverse proxy, the server sees the proxy's IP as the peer,
+so clients can share the proxy's limit. Forwarded-IP headers do not affect
+this limit; with a single proxy address, the limit applies collectively to
+all clients using it.
 
 ## 7. Donate a node (one click, per distro)
 

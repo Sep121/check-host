@@ -247,6 +247,6 @@ func execute(task proto.Task) proto.TaskResult {
 	} else {
 		res.OK = true
 	}
-	log.Printf("task %s probe=%s target=%s ok=%v took=%s", task.TaskID[:8], task.Probe, task.Target, res.OK, time.Since(start).Round(time.Millisecond))
+	log.Printf("task %.8s probe=%s ok=%v took=%s", task.TaskID, task.Probe, res.OK, time.Since(start).Round(time.Millisecond))
 	return res
 }

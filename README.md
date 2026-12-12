@@ -119,20 +119,26 @@ go build -o server ./cmd/server
 Tag a release (`git tag v0.1.0 && git push --tags`) and GitHub Actions builds every
 artifact (Windows EXE, Linux binaries, macOS, Android APK) automatically.
 
-## Xray config testing (next release)
+## Xray config testing
 
-The probe layer is pluggable (`internal/probes`): implement
-`probes.Probe{Name(), Run(task)}` and register it — the protocol, dispatcher and UI
-already carry arbitrary probe names (`"xray"` is reserved server-side and answers
-with a friendly "next release" error). Planned client behaviour: accept a config
-URI (vmess/vless/trojan/ss), boot a bundled xray-core with that config, measure
-connect/auth/latency through the local inbound, report like a ping.
+Xray checks use only explicitly trusted nodes. Configure the server's
+`XRAY_TRUSTED_NODE_IDS` environment variable as a comma-separated list of exact,
+full node IDs, for example `XRAY_TRUSTED_NODE_IDS=id-from-admin,id-from-admin-2`.
+The server does not fall back to another node when this list is empty or none of
+the listed nodes are available. Choose trusted IDs deliberately and keep this
+setting private; it controls which donated machines receive Xray configurations.
+
+Xray testing requires compatible, upgraded clients. Older clients do not support
+the Xray task protocol and cannot run these checks. Upgrade the clients whose IDs
+are trusted before enabling Xray checks.
 
 ## Privacy & abuse
 
 - Nodes run checks **only** against public internet targets; private ranges are refused server-side.
 - Node identities are random ids + tokens; the server stores only the node's exit IP geo (country/city/ASN/ISP).
 - Admins can ban misbehaving nodes; trial gating slows fake-node spam.
+- Xray configurations and their embedded credentials are sensitive. Send Xray checks only to the exact node IDs listed in `XRAY_TRUSTED_NODE_IDS`, and trust those node operators with the configuration. The server does not select unapproved nodes as a fallback.
+- Legacy Xray report data may contain information produced by older client behavior and may not reflect the current trusted-node restrictions. Treat existing reports as historical data; the restriction governs new Xray task dispatches.
 
 ## License
 

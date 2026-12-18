@@ -435,6 +435,125 @@ document.addEventListener('DOMContentLoaded', async function () {
   }
 });
 
+/* ---------- account + daily limit (talks to /api/me and /auth/*) ---------- */
+
+// What the server says about the visitor: signed in or not, what the plan
+// allows, how many of today's tests are left, which logins the site offers.
+var me = {
+  loaded: false, authenticated: false, user: null, plan: { paid: false }, quota: null,
+  login: { google: false, telegram: false }
+};
+
+function load_me() {
+  return api('/api/me').then(function (m) {
+    me = m;
+    me.loaded = true;
+    render_auth();
+    if (live.idle) show_idle_hint(); // the hint quotes the allowance
+  }).catch(function () {
+    me.loaded = false;
+    render_auth();
+  });
+}
+
+// quota_text names the remaining allowance ("3 of 5 free tests left today").
+function quota_text(q, paid) {
+  if (!q || q.unlimited) return '';
+  return q.remaining + ' of ' + q.limit + (paid ? '' : ' free') + (q.limit === 1 ? ' test' : ' tests') + ' left today';
+}
+
+var GOOGLE_G =
+  '<svg viewBox="0 0 48 48" aria-hidden="true">' +
+  '<path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>' +
+  '<path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>' +
+  '<path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>' +
+  '<path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>' +
+  '</svg>';
+var TELEGRAM_PLANE =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.9 4.6c.3-1.2-.9-2.2-2-1.7L2.7 9.7c-1.3.5-1.2 2.3.1 2.7l4.6 1.4 1.7 5.4c.4 1.2 1.9 1.4 2.6.5l2.4-2.7 4.7 3.4c1 .7 2.4.2 2.7-1.1z"/></svg>';
+
+function fmt_date(iso) {
+  var d = new Date(iso);
+  return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+}
+
+// render_auth fills the account area: login buttons, or the signed-in user.
+function render_auth() {
+  var el = document.getElementById('auth-area');
+  if (!el) return;
+  if (!me.loaded) { el.innerHTML = ''; return; }
+  var paid = !!(me.plan && me.plan.paid);
+
+  if (me.authenticated && me.user) {
+    var u = me.user;
+    var meta = paid
+      ? '<span class="auth-pro">Pro</span><span class="auth-meta">until ' + escapeHtml(fmt_date(me.plan.until)) + '</span>'
+      : '<span class="auth-meta">' + escapeHtml(quota_text(me.quota, false)) + '</span>';
+    el.innerHTML = '<span class="auth-user">' +
+      (u.picture ? '<img src="' + escapeHtml(u.picture) + '" alt="" referrerpolicy="no-referrer" />' : '') +
+      '<span class="auth-name" title="' + escapeHtml(u.account || '') + '">' +
+      escapeHtml(u.name || u.email || u.username || 'Account') + '</span></span>' + meta +
+      '<a class="auth-logout" href="#" onclick="return logout(event)">Log out</a>';
+    return;
+  }
+
+  var html = '';
+  if (me.login.google) html += '<a class="siwg" href="/auth/google/start"><span class="g-badge">' + GOOGLE_G + '</span>Sign in with Google</a>';
+  if (me.login.telegram) html += '<a class="tg-login" href="/auth/telegram/start">' + TELEGRAM_PLANE + 'Log in with Telegram</a>';
+  if (!paid) {
+    var left = quota_text(me.quota, false);
+    if (left) html += '<span class="auth-quota">' + escapeHtml(left) + '</span>';
+  }
+  el.innerHTML = html;
+}
+
+function logout(ev) {
+  if (ev) ev.preventDefault();
+  fetch('/auth/logout', { method: 'POST' }).then(function () { location.replace('/'); },
+    function () { location.replace('/'); });
+  return false;
+}
+
+function show_limit_banner() {
+  var q = me.quota || {};
+  var limit = q.limit || (me.limits && me.limits.free) || 'the day’s';
+  var text;
+  if (me.plan && me.plan.paid) {
+    text = 'You have used today’s Pro allowance of ' + limit + ' tests.';
+  } else if (me.authenticated) {
+    text = 'You have used all ' + limit + ' free tests on this account for today. ' +
+      (me.pro_contact ? escapeHtml(me.pro_contact) : 'Pro accounts get more tests every day.');
+  } else {
+    var can = me.login.google || me.login.telegram;
+    text = 'You have used all ' + limit + ' free tests from this address for today. ' +
+      (can ? 'Logging in gives you your own free tests.' : 'The limit lifts at midnight UTC.');
+  }
+  document.getElementById('limit-banner-body').innerHTML = text +
+    ' <span class="auth-meta">Resets at 00:00 UTC.</span>';
+  var el = document.getElementById('limit-banner');
+  el.classList.remove('hidden');
+  el.style.display = 'block';
+}
+
+function hide_limit_banner() {
+  var el = document.getElementById('limit-banner');
+  if (!el) return;
+  el.classList.add('hidden');
+  el.style.display = 'none';
+}
+
+// Opening the page costs nothing: a check runs only when the visitor asks
+// for one, because every check is one of the day's tests.
+function show_idle_hint() {
+  live.idle = true;
+  document.getElementById('page_title').textContent = 'Check a host or an IP address';
+  var left = quota_text(me.quota, false);
+  document.getElementById('nodes_tbody').innerHTML =
+    '<tr><td colspan="4"><div class="idle-hint">Enter a hostname or IP address above, then pick Ping, HTTP, TCP port, UDP port, DNS or Xray. ' +
+    'Each check is one test — ' + escapeHtml(left ? left.charAt(0).toLowerCase() + left.slice(1) + '.' : 'a few tests are free every day.') +
+    '</div></td></tr>';
+}
+
 /* ---------- live mode (talks to the Go backend when served by it) ---------- */
 
 var live = {
@@ -444,6 +563,8 @@ var live = {
   tool: 'ping',
   target: '1.1.1.1',
   port: 0,
+  busy: false, // a check is being started: further clicks are ignored
+  idle: true,  // nothing was asked for yet: the page shows the hint
   rows: {},   // node_id -> [flag, loc, node_id, ip, dc, isp, asn]
   order: []   // node ids in current display order
 };
@@ -451,7 +572,13 @@ var live = {
 function api(path, opts) {
   return fetch(path, opts).then(function (r) {
     return r.json().then(function (j) {
-      if (!r.ok) throw new Error(j && j.error ? j.error : 'HTTP ' + r.status);
+      if (!r.ok) {
+        // keep status and payload: a refused check (429) needs more than a red line
+        var e = new Error(j && j.error ? j.error : 'HTTP ' + r.status);
+        e.status = r.status;
+        e.data = j;
+        throw e;
+      }
       return j;
     });
   });
@@ -473,14 +600,18 @@ async function boot_live() {
     var el = document.getElementById('live-nodes-count');
     if (el) el.textContent = h.connected_nodes;
   }).catch(function () {});
+  load_me();
 
   var params = new URLSearchParams(location.search);
   var report = params.get('report');
   if (report) {
+    live.idle = false;
     load_report(report);
     return;
   }
-  run_check('ping', document.getElementById('hostip').value || '1.1.1.1', 0);
+  // No check on arrival: it would silently use up one of the day's free
+  // tests, including on the way back from a login.
+  show_idle_hint();
 }
 
 function set_live_title(tool, target, port) {
@@ -498,7 +629,11 @@ function escapeHtml(s) {
 }
 
 function run_check(tool, target, port) {
+  if (live.busy) return; // a double click is one test, not two
   clear_live();
+  hide_limit_banner();
+  live.idle = false;
+  live.busy = true;
   live.tool = tool;
   live.target = target;
   live.port = port || 0;
@@ -510,9 +645,22 @@ function run_check(tool, target, port) {
     body: JSON.stringify({ probe: tool, target: target, port: live.port })
   }).then(function (resp) {
     live.checkId = resp.request_id;
+    if (resp.quota) { me.quota = resp.quota; render_auth(); }
     poll_report();
   }).catch(function (e) {
-    show_live_error(e.message);
+    if (e.status === 429) {
+      // the day's allowance is spent: say so, and how to get more
+      if (e.data && e.data.quota) me.quota = e.data.quota;
+      render_auth();
+      document.getElementById('nodes_tbody').innerHTML = '';
+      show_limit_banner();
+    } else {
+      show_live_error(e.message);
+    }
+  }).then(function () {
+    live.busy = false;
+  }, function () {
+    live.busy = false;
   });
 }
 
@@ -714,6 +862,7 @@ function show_live_error(msg) {
 }
 
 function show_fleet_info(btn) {
+  live.idle = false; // the visitor asked for something: never fall back to the hint
   set_live_title('info', 'connected nodes', 0);
   api('/api/nodes').then(function (list) {
     if (!list.length) {

@@ -26,10 +26,13 @@ in the familiar check-host style UI.
 go run ./cmd/server -addr :8080 -db data.db -web ./web
 # enable the admin API
 ADMIN_TOKEN=change-me go run ./cmd/server
+# switch on "Sign in with Google" / "Log in with Telegram" (needs https + provider credentials)
+CH_BASE_URL=https://your-host CH_GOOGLE_CLIENT_ID=… CH_GOOGLE_CLIENT_SECRET=… go run ./cmd/server
 ```
 
 Open `http://localhost:8437/`, type a host and hit **Ping**. Results stream in live
-from every connected node.
+from every connected node. Loading the page runs nothing: every check is one of
+the day's tests (see below).
 
 ### Donate a node (the whole point!)
 
@@ -89,14 +92,40 @@ same node id. Point it somewhere else with `-server ws://your-host/ws/node`.
 
 | Endpoint | Description |
 |---|---|
-| `POST /api/check` | `{probe: ping\|http\|tcp\|udp\|dns, target, port?, max_nodes?}` → `{request_id, ...}` |
+| `POST /api/check` | `{probe: ping\|http\|tcp\|udp\|dns\|xray, target, port?, max_nodes?}` → `{request_id, quota, ...}`. Each call is one test against the caller's daily limit; over the limit it answers `429` with `Retry-After` |
 | `GET /api/check/{id}` | report with one row per node (status, rtt, resolved IP) |
+| `GET /api/me` | who is signed in, today's remaining tests, which logins the site offers |
+| `GET /auth/{google\|telegram}/start` | begin a sign-in (OpenID Connect); the provider returns to `/auth/{provider}/callback` |
+| `POST /auth/logout` | end the session |
 | `GET /api/nodes` | active node list (country, city, ISP, ASN) |
 | `GET /api/health` | liveness + connected node count |
 | `WS /ws/node` | donated nodes connect here (JSON messages, see `internal/proto`) |
 | `GET /admin/api/nodes` + `/admin/api/node/{id}/{ban\|unban}` | admin (needs `X-Admin-Token`) |
+| `GET /admin/api/users`, `POST /admin/api/user/{account}/{plan\|ban\|unban}` | admin: accounts and their plans (needs `X-Admin-Token`) |
 
-Reports are permanent links: `http://your-host/?report=<request_id>`.
+Reports are permanent links: `http://your-host/?report=<request_id>`. Reading a
+report is free.
+
+## Accounts, daily limits and paid plans
+
+Every check is one **test**, and each visitor has a daily allowance of free
+tests (`CH_FREE_DAILY_LIMIT`, default 5) that resets at 00:00 UTC:
+
+- not signed in: counted per IP address — the one the reverse proxy reports
+- signed in: counted per account
+- a paid plan raises the limit (`CH_PAID_DAILY_LIMIT`, default 500)
+
+A check that does not start — over the limit, an invalid target, no node
+online — never uses up a test.
+
+Signing in is **Sign in with Google** or **Log in with Telegram** (both speak
+OpenID Connect, see `internal/server/auth`). A provider stays off until its
+credentials are set; Google and Telegram are separate accounts. The settings and
+where the credentials come from are in [docs/DEPLOY.md](docs/DEPLOY.md), section 11.
+
+There is no payment gateway yet. An operator who takes a payment by hand records
+it with `POST /admin/api/user/{account}/plan {"days":30}`; the account key is
+shown to the signed-in user and listed by `GET /admin/api/users`.
 
 ## Building from source
 
@@ -132,7 +161,8 @@ connect/auth/latency through the local inbound, report like a ping.
 
 - Nodes run checks **only** against public internet targets; private ranges are refused server-side.
 - Node identities are random ids + tokens; the server stores only the node's exit IP geo (country/city/ASN/ISP).
-- Admins can ban misbehaving nodes; trial gating slows fake-node spam.
+- Accounts (optional sign-in) store what the login provider reports — name, profile picture URL and, for Google, the verified email address — plus the plan status. Each session records the IP address and browser it was opened from; session cookies are `HttpOnly`, `Secure` and `SameSite=Lax`, and only a hash of the session token is stored.
+- Admins can ban misbehaving nodes and accounts; trial gating slows fake-node spam, and the daily limit caps how much any one visitor can ask of the donated nodes.
 
 ## License
 

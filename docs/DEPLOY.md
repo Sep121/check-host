@@ -105,6 +105,8 @@ curl -H "X-Admin-Token: $ADMIN_TOKEN" -X POST http://127.0.0.1:8437/admin/api/no
 curl -H "X-Admin-Token: $ADMIN_TOKEN" -X POST http://127.0.0.1:8437/admin/api/node/<node-id>/unban
 ```
 
+Accounts and paid plans have their own admin endpoints — see section 11.
+
 If `ADMIN_TOKEN` is empty, every admin request is rejected (`adminOK` refuses
 to authenticate against an empty token), while the public API keeps working.
 
@@ -231,3 +233,94 @@ only integrity guarantee. A future release should add a `checksums.txt`
 artifact (sha256 of every asset) so installers can verify downloads before
 installing. Until then, if your threat model requires it, verify the binary
 yourself before running it.
+
+## 11. Accounts, daily limits and paid plans
+
+Every check is one **test**. Visitors get `CH_FREE_DAILY_LIMIT` free tests a
+day, counted per IP address when not signed in and per account when signed in;
+the day resets at 00:00 UTC. A check that does not start never costs a test.
+Over the limit `POST /api/check` answers `429` with a `Retry-After` header.
+
+All settings are environment variables in `/etc/default/check-host-server`
+(and flags of the same name with dashes). Each one is optional; the binary
+falls back to the default when it is missing, which is why an older env file
+keeps working after an upgrade.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CH_BASE_URL` | *(empty)* | Public origin of the site, e.g. `https://check-host.cv`. Logins stay off without it. |
+| `CH_FREE_DAILY_LIMIT` | `5` | Free tests per day. `0` switches the limit off. |
+| `CH_PAID_DAILY_LIMIT` | `500` | Tests per day for accounts with a paid plan. `0` = no limit. |
+| `CH_PAID_PLAN_DAYS` | `30` | Days one payment adds. |
+| `CH_PRO_CONTACT` | *(empty)* | How unpaid users can upgrade; shown in the limit message. |
+| `CH_GOOGLE_CLIENT_ID`, `CH_GOOGLE_CLIENT_SECRET` | *(empty)* | Google login; off until both are set. |
+| `CH_TELEGRAM_CLIENT_ID`, `CH_TELEGRAM_CLIENT_SECRET` | *(empty)* | Telegram login; off until both are set. |
+
+The web UI shows a login button for each configured provider and nothing
+otherwise, so the feature can be deployed before the credentials exist.
+
+### The visitor's address
+
+The free limit for anonymous visitors is counted per IP address. The server
+takes that address from the `X-Forwarded-For` header, and only when the
+connection comes from this machine — i.e. from the reverse proxy
+(`internal/server/clientip`). A browser sending that header itself is ignored.
+Keep the server bound to `127.0.0.1:8437` behind Caddy as described above; an
+instance that is reachable directly counts every visitor as "the proxy".
+
+### Google: Client ID and Client secret
+
+1. At [console.cloud.google.com](https://console.cloud.google.com) create a
+   project and open **APIs & Services → OAuth consent screen** (newer consoles
+   call it *Google Auth Platform*). Choose **External**, set the app name,
+   support and developer email, and leave the scopes as they are.
+2. Under **Audience** add yourself as a test user, or click **Publish app** to
+   let anyone sign in.
+3. **APIs & Services → Credentials → Create credentials → OAuth client ID**,
+   type **Web application**, with this **Authorized redirect URI**:
+
+   ```
+   https://your-domain.example/auth/google/callback
+   ```
+
+4. Copy the client id and secret into the env file.
+
+### Telegram: Client ID and Client secret
+
+Telegram Login uses OpenID Connect (the old bot-token widget is legacy).
+
+1. Create a bot with **@BotFather** (`/newbot`). Visitors see its name and
+   picture in the login confirmation, so use the site's.
+2. Open the **@BotFather mini app**, select the bot, choose **Login Widget**.
+3. Under **Allowed URLs** add the origin of the site and the redirect URI:
+
+   ```
+   https://your-domain.example
+   https://your-domain.example/auth/telegram/callback
+   ```
+
+4. Leave the signing algorithm at its default (RS256) and copy the client id
+   and secret it shows into the env file.
+
+### Recording a payment by hand
+
+There is no payment gateway yet. Whatever way you take the money, the account
+key is what identifies a paying user (it is shown to them when signed in):
+
+```sh
+TOK=$(grep '^ADMIN_TOKEN=' /etc/default/check-host-server | cut -d= -f2)
+curl -s -H "X-Admin-Token: $TOK" http://127.0.0.1:8437/admin/api/users
+# add 30 days, counted from today or from the current end of the plan
+curl -s -X POST -H "X-Admin-Token: $TOK" -H 'Content-Type: application/json' \
+  -d '{"days":30}' http://127.0.0.1:8437/admin/api/user/google:1234567890/plan
+# {"days":0} takes the plan away; these suspend / restore an account
+curl -s -X POST -H "X-Admin-Token: $TOK" http://127.0.0.1:8437/admin/api/user/google:1234567890/ban
+curl -s -X POST -H "X-Admin-Token: $TOK" http://127.0.0.1:8437/admin/api/user/google:1234567890/unban
+```
+
+### Upgrading an older install
+
+Add the variables you want to the env file, replace the binary and the whole
+`web` directory (the UI gained `css/auth.css`), and restart. New database
+buckets are created on start; existing nodes and reports are untouched, and the
+previous binary still runs against the same file if you need to roll back.

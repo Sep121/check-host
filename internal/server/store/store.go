@@ -14,8 +14,12 @@ import (
 )
 
 var (
-	bucketNodes = []byte("nodes")
-	bucketCheck = []byte("checks")
+	bucketNodes    = []byte("nodes")
+	bucketCheck    = []byte("checks")
+	bucketUsers    = []byte("users")
+	bucketSessions = []byte("sessions")
+	bucketOAuth    = []byte("oauth_states")
+	bucketQuota    = []byte("quota")
 )
 
 // ErrNotFound is returned when a key is missing.
@@ -79,7 +83,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketNodes, bucketCheck} {
+		for _, b := range [][]byte{bucketNodes, bucketCheck, bucketUsers, bucketSessions, bucketOAuth, bucketQuota} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -95,6 +99,28 @@ func Open(path string) (*Store, error) {
 
 // Close releases the database file.
 func (s *Store) Close() error { return s.db.Close() }
+
+// deleteWhere removes every entry of a bucket for which match returns true.
+// Keys are collected first and deleted afterwards: removing entries through a
+// live cursor makes the following Next() skip an entry.
+func deleteWhere(tx *bolt.Tx, bucket []byte, match func(k, v []byte) bool) (int, error) {
+	b := tx.Bucket(bucket)
+	var doomed [][]byte
+	if err := b.ForEach(func(k, v []byte) error {
+		if match(k, v) {
+			doomed = append(doomed, append([]byte(nil), k...))
+		}
+		return nil
+	}); err != nil {
+		return 0, err
+	}
+	for _, k := range doomed {
+		if err := b.Delete(k); err != nil {
+			return 0, err
+		}
+	}
+	return len(doomed), nil
+}
 
 // ---- nodes ----
 

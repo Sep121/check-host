@@ -1,0 +1,43 @@
+/* Account area, login buttons and the daily-limit banner.
+   The main stylesheet is a compiled subset, so anything new lives here. */
+
+/* the account area sits right after the IP block in the top bar */
+.ipinfo { flex: 0 0 auto; min-width: 0; }
+.auth-area { flex: 1 1 0%; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+/* "Sign in with Google", following Google's button rules: the standard
+   four-colour G on white, this exact wording, neutral colours */
+.siwg {
+  display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px;
+  border-radius: 4px; border: 1px solid #747775; background: #fff; color: #1f1f1f;
+  font: 500 14px/20px Roboto, "Segoe UI", system-ui, sans-serif; text-decoration: none; white-space: nowrap;
+}
+.siwg:hover { text-decoration: none; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
+.siwg svg { width: 18px; height: 18px; flex: none; }
+.g-badge { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; }
+.dark .siwg { background: #131314; border-color: #8e918f; color: #e3e3e3; }
+.dark .g-badge { background: #fff; }
+
+/* "Log in with Telegram" */
+.tg-login {
+  display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px;
+  border-radius: 4px; border: 0; background: #2aabee; color: #fff;
+  font: 500 14px/20px Roboto, "Segoe UI", system-ui, sans-serif; text-decoration: none; white-space: nowrap;
+}
+.tg-login:hover { text-decoration: none; background: #229ed9; }
+.tg-login svg { width: 18px; height: 18px; flex: none; fill: #fff; }
+
+/* signed-in state */
+.auth-user { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.auth-user img { width: 24px; height: 24px; border-radius: 50%; flex: none; }
+.auth-name { font-weight: 600; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auth-meta { font-size: 12px; opacity: .8; white-space: nowrap; }
+.auth-quota { font-size: 12px; opacity: .8; white-space: nowrap; }
+.auth-pro { background: #f59e0b; color: #1f1f1f; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.auth-logout { text-decoration: underline; cursor: pointer; white-space: nowrap; }
+.auth-logout:hover { text-decoration: none; }
+
+/* the note shown instead of results until the visitor starts a check */
+.idle-hint { padding: 14px 4px; text-align: center; opacity: .8; }
+
+.limit-banner a { text-decoration: underline; }

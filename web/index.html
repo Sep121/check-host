@@ -8,6 +8,7 @@
     <title>Ping server 1.1.1.1: Check host - online website monitoring</title>
     <link rel="shortcut icon" href="checkhost-favicon.png" type="image/png" />
     <link rel="stylesheet" href="css/chstyle.css" />
+    <link rel="stylesheet" href="css/auth.css" />
     <script>
       // Theme bootstrap (same behaviour as check-host.net)
       function setTheme(theme) {
@@ -35,7 +36,7 @@
 
       <!-- ===== Your IP bar + top-right ad badge ===== -->
       <div id="youripd" class="gap-1.5 sm:gap-0 flex sm:flex-row flex-col justify-items-end text-sm leading-relaxed mb-1 md:mb-2 rounded">
-        <div id="insideyourip" class="flex-auto rounded sm:rounded-none sm:rounded-l overflow-hidden whitespace-nowrap text-ellipsis rounded-r sm:rounded-none">
+        <div id="insideyourip" class="ipinfo rounded sm:rounded-none sm:rounded-l overflow-hidden whitespace-nowrap text-ellipsis rounded-r sm:rounded-none">
           <span class="dark:text-gray-300 text-base">
             <img onclick="toggleIpMask()" id="ip-eye" class="hover:bg-gray-100 dark:hover:bg-zinc-300 hover:opacity-100 rounded dark:invert opacity-80 inline w-5 h-5 align-text-bottom cursor-pointer" src="images/eye.svg" title="hide/show IP" />
             <span>IP</span>:<a title="your ip address info" href="#" onclick="return false;"><span class="masked0">1.1.1.1</span><span class="masked1 hidden">xx.xx.xx.xx</span></a>
@@ -46,6 +47,9 @@
             <span class="masked1 hidden">xxxxxx (xxxx)</span>
           </span>
         </div>
+
+        <!-- account area: login buttons or the signed-in user (js/app.js, from /api/me) -->
+        <div id="auth-area" class="auth-area"></div>
 
         <div class="hostabe ri-btive pl-1.5 pr-2 rounded text-right sm:text-left bg-ch-purple text-white font-semibold pr-5 whitespace-nowrap" id="ad-privatealps">
           <div class="specjp flex">
@@ -165,6 +169,11 @@
                 <span class="animate-pulse">Loading...</span>
               </div>
             </div>
+          </div>
+
+          <!-- daily limit: shown by js/app.js when /api/check answers 429 -->
+          <div id="limit-banner" class="mb-2 bg-gray-200 dark:bg-zinc-700 py-1 pl-1.5 pr-2 bordez-left-8 border-blue-500 vrounded text-sm hidden" style="display:none">
+            <span id="limit-banner-body"></span>
           </div>
 
           <!-- donate-a-node banner -->

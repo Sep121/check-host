@@ -57,7 +57,7 @@ func New(st *store.Store, h *hub.Hub, gr *geo.Resolver) *Dispatcher {
 // assigned nodes. includeTrial lets fresh nodes participate too.
 func (d *Dispatcher) Create(probe, target string, port, maxNodes int, includeTrial bool) (store.Check, []string, error) {
 	// tcp/udp accept the port embedded in the target ("host:port") when no
-	// explicit port was given — the UI sends `116.203.198.13:22` this way.
+	// explicit port was given — the UI sends `1.1.1.1:22` this way.
 	if port == 0 && (probe == proto.ProbeTCP || probe == proto.ProbeUDP) {
 		if h, p, err := net.SplitHostPort(strings.TrimSpace(target)); err == nil && h != "" {
 			if pp, perr := strconv.Atoi(p); perr == nil && pp > 0 && pp <= 65535 {

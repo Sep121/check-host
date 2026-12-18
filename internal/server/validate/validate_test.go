@@ -49,7 +49,7 @@ func TestPlainTargetsStillValid(t *testing.T) {
 // before calling Check, but Check itself must not reject the combined form
 // when the port is passed through.
 func TestTCPPortEmbeddedInTarget(t *testing.T) {
-	if err := Check("tcp", "116.203.198.13", 22); err != nil {
+	if err := Check("tcp", "1.1.1.1", 22); err != nil {
 		t.Fatalf("tcp host+port param rejected: %v", err)
 	}
 }

@@ -83,7 +83,7 @@ var DEMO_RTT = {
   us4: [134.6, 135.9, 137.4], us5: [98.7, 99.9, 101.3], vn1: [241.5, 243.8, 246.2]
 };
 
-var TARGET_IP = '116.203.198.13';
+var TARGET_IP = '1.1.1.1';
 var DEMO_XRAY_SERVER = '147.45.60.14';
 // demo metadata for the xray banner (offline mode; sample share config)
 var DEMO_XRAY_META = {
@@ -141,7 +141,7 @@ function row_html(node) {
       '<div class="popover_container hidden z-50 absolute bg-prewhite dark:bg-zinc-700 border border-gray-300 dark:border-zinc-500 rounded-sm overflow-visible p-1" id="popover_id_' + short + '">' +
         '<div class="popover_content bg-white dark:bg-zinc-700 text-sm"><div class="flex-auto w-full">' +
           '<table class="table-auto w-full">' +
-            '<tr><td>Node</td><td><a href="#" onclick="return false;">' + short + '.node.check-host.net</a></td></tr>' +
+            '<tr><td>Node</td><td><a href="#" onclick="return false;">' + short + '.node.check-host.cv</a></td></tr>' +
             '<tr><td>IP</td><td><a href="#" onclick="return false;">' + ip + '</a></td></tr>' +
             '<tr><td>Datacenter</td><td>' + dc + '</td></tr>' +
             '<tr><td>ISP</td><td>' + isp + '</td></tr>' +
@@ -313,12 +313,12 @@ function ad_close(el) {
 function show_terminal() {
   document.getElementById('terminal-container').style.display = 'block';
   document.getElementById('terminal-frame').innerHTML =
-    '<pre style="margin:0; white-space:pre-wrap;">root@live-server:~$ ping 116.203.198.13\n' +
-    'PING 116.203.198.13 (116.203.198.13) 56(84) bytes of data.\n' +
-    '64 bytes from 116.203.198.13: icmp_seq=1 ttl=54 time=18.3 ms\n' +
-    '64 bytes from 116.203.198.13: icmp_seq=2 ttl=54 time=17.9 ms\n' +
-    '64 bytes from 116.203.198.13: icmp_seq=3 ttl=54 time=18.1 ms\n' +
-    '^C\n--- 116.203.198.13 ping statistics ---\n' +
+    '<pre style="margin:0; white-space:pre-wrap;">root@live-server:~$ ping 1.1.1.1\n' +
+    'PING 1.1.1.1 (1.1.1.1) 56(84) bytes of data.\n' +
+    '64 bytes from 1.1.1.1: icmp_seq=1 ttl=54 time=18.3 ms\n' +
+    '64 bytes from 1.1.1.1: icmp_seq=2 ttl=54 time=17.9 ms\n' +
+    '64 bytes from 1.1.1.1: icmp_seq=3 ttl=54 time=18.1 ms\n' +
+    '^C\n--- 1.1.1.1 ping statistics ---\n' +
     '3 packets transmitted, 3 received, 0% packet loss\n' +
     'root@live-server:~$ </pre>';
 }
@@ -442,7 +442,7 @@ var live = {
   checkId: null,
   pollTimer: null,
   tool: 'ping',
-  target: '116.203.198.13',
+  target: '1.1.1.1',
   port: 0,
   rows: {},   // node_id -> [flag, loc, node_id, ip, dc, isp, asn]
   order: []   // node ids in current display order
@@ -480,7 +480,7 @@ async function boot_live() {
     load_report(report);
     return;
   }
-  run_check('ping', document.getElementById('hostip').value || '116.203.198.13', 0);
+  run_check('ping', document.getElementById('hostip').value || '1.1.1.1', 0);
 }
 
 function set_live_title(tool, target, port) {

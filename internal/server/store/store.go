@@ -36,7 +36,7 @@ type Node struct {
 	LastSeen   time.Time `json:"last_seen"`
 }
 
-// Check is one user-requested check (e.g. ping 116.203.198.13).
+// Check is one user-requested check (e.g. ping 1.1.1.1).
 type Check struct {
 	ID        string      `json:"id"`
 	Probe     string      `json:"probe"`

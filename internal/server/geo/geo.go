@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sinaspooler/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/proto"
 )
 
 const (
@@ -39,7 +39,7 @@ const (
 	// maxBody caps the response a provider may send.
 	maxBody = 16 << 10
 
-	userAgent = "check-host-server (+https://github.com/sinaspooler/check-host)"
+	userAgent = "check-host-server (+https://github.com/Sep121/check-host)"
 )
 
 type entry struct {

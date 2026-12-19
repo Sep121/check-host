@@ -19,7 +19,7 @@ import (
 const probeTimeout = 4 * time.Second
 
 // userAgent identifies the node client to the echo services.
-const userAgent = "check-host-node (+https://github.com/sinaspooler/check-host)"
+const userAgent = "check-host-node (+https://github.com/Sep121/check-host)"
 
 var client = &http.Client{Timeout: probeTimeout}
 

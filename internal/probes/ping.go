@@ -9,7 +9,7 @@ import (
 
 	probing "github.com/prometheus-community/pro-bing"
 
-	"github.com/sinaspooler/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/proto"
 )
 
 // PingProbe measures ICMP latency. Unprivileged (UDP) ICMP is tried first;

@@ -17,8 +17,8 @@ import (
 
 	"golang.org/x/net/proxy"
 
-	"github.com/sinaspooler/check-host/internal/proto"
-	"github.com/sinaspooler/check-host/internal/xray"
+	"github.com/Sep121/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/xray"
 )
 
 // xrayPathFlag lives here (not in cmd/client) so the client's -h shows it
@@ -184,7 +184,7 @@ func measureThroughTunnel(ctx context.Context, socksAddr string) (float64, int, 
 		if err != nil {
 			return 0, 0, err
 		}
-		req.Header.Set("User-Agent", "check-host-node/1.0 (+https://github.com/sinaspooler/check-host)")
+		req.Header.Set("User-Agent", "check-host-node/1.0 (+https://github.com/Sep121/check-host)")
 		resp, err := client.Do(req)
 		elapsed := ms(time.Since(start))
 		if err != nil {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sinaspooler/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/proto"
 )
 
 func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000.0 }

@@ -8,7 +8,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/sinaspooler/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/proto"
 )
 
 // Probe executes one task and returns its result data.

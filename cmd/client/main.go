@@ -18,9 +18,9 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/sinaspooler/check-host/internal/proto"
-	"github.com/sinaspooler/check-host/internal/probes"
-	"github.com/sinaspooler/check-host/internal/publicip"
+	"github.com/Sep121/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/probes"
+	"github.com/Sep121/check-host/internal/publicip"
 )
 
 // defaultServerURL can be baked at build time:

@@ -10,7 +10,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/sinaspooler/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/proto"
 )
 
 var (

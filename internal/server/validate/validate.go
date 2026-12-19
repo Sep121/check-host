@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/sinaspooler/check-host/internal/xray"
+	"github.com/Sep121/check-host/internal/xray"
 )
 
 // ErrPrivateTarget is returned for targets inside private networks.

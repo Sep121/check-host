@@ -31,8 +31,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sinaspooler/check-host/internal/proto"
-	"github.com/sinaspooler/check-host/internal/xray"
+	"github.com/Sep121/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/xray"
 )
 
 const selftestUUID = "b831381d-6324-4d53-ad4f-8cda48b30811"

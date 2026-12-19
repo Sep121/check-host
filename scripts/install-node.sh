@@ -8,7 +8,7 @@
 #  service with the new arguments (idempotent update).
 #
 #  Pipe-friendly (run as root, or let it re-exec itself via sudo):
-#    curl -fsSL https://raw.githubusercontent.com/sinaspooler/check-host/v0.3.0/scripts/install-node.sh \
+#    curl -fsSL https://raw.githubusercontent.com/Sep121/check-host/v0.3.0/scripts/install-node.sh \
 #      | sh -s -- --server wss://your-host.example/ws/node
 #
 #  Flags:
@@ -27,7 +27,7 @@
 # ============================================================
 set -eu
 
-REPO=sinaspooler/check-host                       # same contract as scripts/run-node.sh:14
+REPO=Sep121/check-host                       # same contract as scripts/run-node.sh:14
 SELF_REF=v0.3.0                                   # release tag carrying this script (pipe mode only)
 RAW_URL="https://raw.githubusercontent.com/$REPO/$SELF_REF/scripts/install-node.sh"
 BIN=/usr/local/bin/check-host-node
@@ -39,7 +39,7 @@ INITD=/etc/init.d/check-host-node
 
 usage() {
   cat <<'USAGE'
-check-host node installer (github.com/sinaspooler/check-host)
+check-host node installer (github.com/Sep121/check-host)
 
 Usage:
   install-node.sh [--server URL] [--name NAME] [--uninstall [--purge]]
@@ -52,7 +52,7 @@ Usage:
                  (wipes the node id + token)
 
 Example (pipe as root, or it re-execs itself with sudo):
-  curl -fsSL https://raw.githubusercontent.com/sinaspooler/check-host/v0.3.0/scripts/install-node.sh \
+  curl -fsSL https://raw.githubusercontent.com/Sep121/check-host/v0.3.0/scripts/install-node.sh \
     | sh -s -- --server wss://your-host.example/ws/node
 USAGE
 }

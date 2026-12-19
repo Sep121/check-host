@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sinaspooler/check-host/internal/server/clientip"
-	"github.com/sinaspooler/check-host/internal/server/quota"
-	"github.com/sinaspooler/check-host/internal/server/store"
+	"github.com/Sep121/check-host/internal/server/clientip"
+	"github.com/Sep121/check-host/internal/server/quota"
+	"github.com/Sep121/check-host/internal/server/store"
 )
 
 var base = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)

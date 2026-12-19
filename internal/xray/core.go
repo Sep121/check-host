@@ -26,7 +26,7 @@ const (
 	maxAPIBody     = 4 << 20  // the release JSON lists ~70 assets, stays well below this
 	maxArchiveBody = 256 << 20 // release zips are ~10-25 MiB; generous ceiling
 	maxCoreBody    = 128 << 20 // the xray binary itself
-	githubUA       = "check-host-node (+https://github.com/sinaspooler/check-host)"
+	githubUA       = "check-host-node (+https://github.com/Sep121/check-host)"
 )
 
 // ConfigDir returns the node config directory, mirroring cmd/client

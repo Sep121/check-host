@@ -12,7 +12,7 @@ if "%SERVER_URL%"=="" set SERVER_URL=ws://127.0.0.1:8437/ws/node
 if not "%~1"=="" set SERVER_URL=%~1
 
 set NODE_EXE=%~dp0check-host-node.exe
-set REPO=sinaspooler/check-host
+set REPO=Sep121/check-host
 
 if exist "%NODE_EXE%" goto run
 

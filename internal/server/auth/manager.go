@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sinaspooler/check-host/internal/server/clientip"
-	"github.com/sinaspooler/check-host/internal/server/quota"
-	"github.com/sinaspooler/check-host/internal/server/store"
+	"github.com/Sep121/check-host/internal/server/clientip"
+	"github.com/Sep121/check-host/internal/server/quota"
+	"github.com/Sep121/check-host/internal/server/store"
 )
 
 const (

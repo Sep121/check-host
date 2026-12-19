@@ -16,12 +16,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sinaspooler/check-host/internal/server/auth"
-	"github.com/sinaspooler/check-host/internal/server/geo"
-	"github.com/sinaspooler/check-host/internal/server/hub"
-	"github.com/sinaspooler/check-host/internal/server/jobs"
-	"github.com/sinaspooler/check-host/internal/server/quota"
-	"github.com/sinaspooler/check-host/internal/server/store"
+	"github.com/Sep121/check-host/internal/server/auth"
+	"github.com/Sep121/check-host/internal/server/geo"
+	"github.com/Sep121/check-host/internal/server/hub"
+	"github.com/Sep121/check-host/internal/server/jobs"
+	"github.com/Sep121/check-host/internal/server/quota"
+	"github.com/Sep121/check-host/internal/server/store"
 )
 
 var (

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sinaspooler/check-host/internal/server/store"
+	"github.com/Sep121/check-host/internal/server/store"
 )
 
 type fixture struct {

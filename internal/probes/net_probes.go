@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sinaspooler/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/proto"
 )
 
 // ---- HTTP ----
@@ -59,7 +59,7 @@ func (HTTPProbe) Run(task proto.Task) (proto.ProbeData, error) {
 	if err != nil {
 		return proto.ProbeData{}, err
 	}
-	req.Header.Set("User-Agent", "check-host-node/1.0 (+https://github.com/sinaspooler/check-host)")
+	req.Header.Set("User-Agent", "check-host-node/1.0 (+https://github.com/Sep121/check-host)")
 
 	resp, err := client.Do(req)
 	elapsed := ms(time.Since(start))

@@ -14,9 +14,9 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/sinaspooler/check-host/internal/proto"
-	"github.com/sinaspooler/check-host/internal/server/geo"
-	"github.com/sinaspooler/check-host/internal/server/store"
+	"github.com/Sep121/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/server/geo"
+	"github.com/Sep121/check-host/internal/server/store"
 )
 
 func wsTestURL(srv *httptest.Server) string {

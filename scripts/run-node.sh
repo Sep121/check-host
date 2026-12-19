@@ -11,7 +11,7 @@
 set -e
 cd "$(dirname "$0")"
 
-REPO=sinaspooler/check-host
+REPO=Sep121/check-host
 SERVER_URL="${1:-${SERVER_URL:-ws://127.0.0.1:8437/ws/node}}"
 
 # pick the right release asset

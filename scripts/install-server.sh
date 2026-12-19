@@ -8,7 +8,7 @@
 #  an ADMIN_TOKEN and health-checks the result. Safe to re-run.
 #
 #  Pipe-friendly (run as root, or let it re-exec itself via sudo):
-#    curl -fsSL https://raw.githubusercontent.com/sinaspooler/check-host/v0.3.0/scripts/install-server.sh \
+#    curl -fsSL https://raw.githubusercontent.com/Sep121/check-host/v0.3.0/scripts/install-server.sh \
 #      | sh -s --
 #
 #  Flags:
@@ -25,7 +25,7 @@
 # ============================================================
 set -eu
 
-REPO=sinaspooler/check-host                       # same contract as scripts/run-node.sh:14
+REPO=Sep121/check-host                       # same contract as scripts/run-node.sh:14
 SELF_REF=v0.3.0                                   # release tag carrying this script (pipe mode only)
 RAW_URL="https://raw.githubusercontent.com/$REPO/$SELF_REF/scripts/install-server.sh"
 SRV_DIR=/opt/check-host
@@ -45,7 +45,7 @@ PURGE=0
 
 usage() {
   cat <<'USAGE'
-check-host server installer (github.com/sinaspooler/check-host)
+check-host server installer (github.com/Sep121/check-host)
 
 Usage:
   install-server.sh [--addr ADDR] [--version vX.Y.Z] [--uninstall [--purge]]
@@ -57,7 +57,7 @@ Usage:
                   stored reports), the env file and the system user
 
 Example (pipe as root, or it re-execs itself with sudo):
-  curl -fsSL https://raw.githubusercontent.com/sinaspooler/check-host/v0.3.0/scripts/install-server.sh | sh -s --
+  curl -fsSL https://raw.githubusercontent.com/Sep121/check-host/v0.3.0/scripts/install-server.sh | sh -s --
 USAGE
 }
 

@@ -1,4 +1,4 @@
-module github.com/sinaspooler/check-host
+module github.com/Sep121/check-host
 
 go 1.25.5
 

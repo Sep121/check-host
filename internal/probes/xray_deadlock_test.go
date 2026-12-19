@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sinaspooler/check-host/internal/proto"
-	"github.com/sinaspooler/check-host/internal/xray"
+	"github.com/Sep121/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/xray"
 )
 
 // TestXrayCoreEarlyExitDoesNotDeadlock runs the probe against a share link

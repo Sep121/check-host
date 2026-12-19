@@ -21,7 +21,7 @@ with donated nodes connecting over `wss://`.
 ## 2. Install the server (one click)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sinaspooler/check-host/v0.3.0/scripts/install-server.sh | sh -s --
+curl -fsSL https://raw.githubusercontent.com/Sep121/check-host/v0.3.0/scripts/install-server.sh | sh -s --
 ```
 
 The script (see `scripts/install-server.sh`):
@@ -177,13 +177,13 @@ registers a service: systemd (Ubuntu/Debian/Fedora/CentOS/Arch), OpenRC
 **Ubuntu / Debian / Fedora / CentOS / Arch** (curl):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sinaspooler/check-host/v0.3.0/scripts/install-node.sh | sh -s -- --server wss://your-domain.example/ws/node
+curl -fsSL https://raw.githubusercontent.com/Sep121/check-host/v0.3.0/scripts/install-node.sh | sh -s -- --server wss://your-domain.example/ws/node
 ```
 
 **Alpine** (wget — busybox has no curl by default):
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/sinaspooler/check-host/v0.3.0/scripts/install-node.sh | sh -s -- --server wss://your-domain.example/ws/node
+wget -qO- https://raw.githubusercontent.com/Sep121/check-host/v0.3.0/scripts/install-node.sh | sh -s -- --server wss://your-domain.example/ws/node
 ```
 
 (Not root? The script re-execs itself with sudo automatically. Extra flags:

@@ -16,12 +16,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sinaspooler/check-host/internal/proto"
-	"github.com/sinaspooler/check-host/internal/server/geo"
-	"github.com/sinaspooler/check-host/internal/server/hub"
-	"github.com/sinaspooler/check-host/internal/server/store"
-	"github.com/sinaspooler/check-host/internal/server/validate"
-	"github.com/sinaspooler/check-host/internal/xray"
+	"github.com/Sep121/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/server/geo"
+	"github.com/Sep121/check-host/internal/server/hub"
+	"github.com/Sep121/check-host/internal/server/store"
+	"github.com/Sep121/check-host/internal/server/validate"
+	"github.com/Sep121/check-host/internal/xray"
 )
 
 const (

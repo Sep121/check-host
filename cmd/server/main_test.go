@@ -12,13 +12,13 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/sinaspooler/check-host/internal/proto"
-	"github.com/sinaspooler/check-host/internal/server/auth"
-	"github.com/sinaspooler/check-host/internal/server/geo"
-	"github.com/sinaspooler/check-host/internal/server/hub"
-	"github.com/sinaspooler/check-host/internal/server/jobs"
-	"github.com/sinaspooler/check-host/internal/server/quota"
-	"github.com/sinaspooler/check-host/internal/server/store"
+	"github.com/Sep121/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/server/auth"
+	"github.com/Sep121/check-host/internal/server/geo"
+	"github.com/Sep121/check-host/internal/server/hub"
+	"github.com/Sep121/check-host/internal/server/jobs"
+	"github.com/Sep121/check-host/internal/server/quota"
+	"github.com/Sep121/check-host/internal/server/store"
 )
 
 // fixture wires the check handler the way main() does, around a real store.

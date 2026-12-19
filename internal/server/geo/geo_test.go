@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sinaspooler/check-host/internal/proto"
+	"github.com/Sep121/check-host/internal/proto"
 )
 
 const sampleIPAPI = `{"status":"success","country":"Iran","countryCode":"IR","city":"Tehran","as":"AS43754 Asiatech Data Transmission company","isp":"Asiatech Data Transmission company"}`

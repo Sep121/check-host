@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sinaspooler/check-host/internal/server/store"
+	"github.com/Sep121/check-host/internal/server/store"
 )
 
 // ErrExceeded is returned by Reserve once the subject has used up its limit.

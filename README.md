@@ -37,7 +37,7 @@ the day's tests (see below).
 ### Donate a node (the whole point!)
 
 **Windows** — download `check-host-node-windows-amd64.exe` from
-[Releases](https://github.com/sinaspooler/check-host/releases), put it next to
+[Releases](https://github.com/Sep121/check-host/releases), put it next to
 `scripts/run-node.bat` and double-click the script. Done.
 
 **Linux / macOS** — same idea: `scripts/run-node.sh` downloads the right binary and
@@ -55,13 +55,13 @@ and restarts the service.
 Ubuntu / Debian:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sinaspooler/check-host/v0.3.0/scripts/install-node.sh | sh -s -- --server wss://your-host.example/ws/node
+curl -fsSL https://raw.githubusercontent.com/Sep121/check-host/v0.3.0/scripts/install-node.sh | sh -s -- --server wss://your-host.example/ws/node
 ```
 
 Alpine (busybox `wget` instead of curl):
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/sinaspooler/check-host/v0.3.0/scripts/install-node.sh | sh -s -- --server wss://your-host.example/ws/node
+wget -qO- https://raw.githubusercontent.com/Sep121/check-host/v0.3.0/scripts/install-node.sh | sh -s -- --server wss://your-host.example/ws/node
 ```
 
 Fedora / CentOS / Arch — the same `curl -fsSL … | sh -s -- --server …` one-liner

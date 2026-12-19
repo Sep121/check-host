@@ -28,6 +28,16 @@
 .auth-logout { text-decoration: underline; cursor: pointer; white-space: nowrap; }
 .auth-logout:hover { text-decoration: none; }
 
+/* the purchase button ("Get 500 tests for USD 1.00") */
+.auth-buy {
+  display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 0; border-radius: 6px;
+  background: #16a34a; color: #fff; font: 600 13px/20px Roboto, "Segoe UI", system-ui, sans-serif;
+  cursor: pointer; white-space: nowrap;
+}
+.auth-buy:hover { background: #15803d; }
+.auth-buy:disabled { opacity: .6; cursor: default; }
+.auth-buy-lg { height: 34px; padding: 0 16px; font-size: 14px; vertical-align: middle; margin: 2px 8px 2px 0; }
+
 /* the note shown instead of results until the visitor starts a check */
 .idle-hint { padding: 14px 4px; text-align: center; opacity: .8; }
 

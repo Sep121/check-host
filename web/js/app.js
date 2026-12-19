@@ -435,13 +435,13 @@ document.addEventListener('DOMContentLoaded', async function () {
   }
 });
 
-/* ---------- account + daily limit (talks to /api/me and /auth/*) ---------- */
+/* ---------- account, limits and payments (talks to /api/me, /auth/* and /api/buy) ---------- */
 
-// What the server says about the visitor: signed in or not, what the plan
-// allows, how many of today's tests are left, which logins the site offers.
+// What the server says about the visitor: signed in or not, the paid plan,
+// how many tests are left, what a payment buys and which logins the site offers.
 var me = {
-  loaded: false, authenticated: false, user: null, plan: { paid: false }, quota: null,
-  login: { google: false }
+  loaded: false, authenticated: false, user: null, plan: { active: false }, quota: null,
+  login: { google: false }, offer: { available: false }, free_limit: 5
 };
 
 function load_me() {
@@ -456,10 +456,14 @@ function load_me() {
   });
 }
 
-// quota_text names the remaining allowance ("3 of 5 free tests left today").
-function quota_text(q, paid) {
+// quota_text names an allowance ("3 of 5 free tests left today",
+// "412 of 500 tests left this month").
+function quota_text(q) {
   if (!q || q.unlimited) return '';
-  return q.remaining + ' of ' + q.limit + (paid ? '' : ' free') + (q.limit === 1 ? ' test' : ' tests') + ' left today';
+  var noun = (q.limit === 1 ? ' test' : ' tests');
+  return q.kind === 'plan'
+    ? q.remaining + ' of ' + q.limit + noun + ' left this month'
+    : q.remaining + ' of ' + q.limit + ' free' + noun + ' left today';
 }
 
 var GOOGLE_G =
@@ -475,32 +479,114 @@ function fmt_date(iso) {
   return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
 }
 
+// ---- payments ----
+
+// can_buy: the site takes payments, and there is an account to put them on.
+function can_buy() {
+  return !!(me.authenticated && me.offer && me.offer.available);
+}
+
+function offer_text() {
+  var o = me.offer || {};
+  return 'Get ' + o.tests + ' tests for ' + o.currency + ' ' + o.price;
+}
+
+// buy_button is the purchase button as HTML.
+function buy_button(extra) {
+  if (!can_buy()) return '';
+  return '<button type="button" class="auth-buy' + (extra ? ' ' + extra : '') +
+    '" onclick="return buy(event)">' + escapeHtml(offer_text()) + '</button>';
+}
+
+// buy opens a payment and sends the browser to Heleket's payment page.
+function buy(ev) {
+  if (ev) ev.preventDefault();
+  var btn = ev && ev.currentTarget;
+  if (btn) { btn.disabled = true; btn.textContent = 'Opening the payment…'; }
+  api('/api/buy', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+  }).then(function (r) {
+    location.href = r.url;
+  }).catch(function (e) {
+    if (btn) { btn.disabled = false; btn.textContent = offer_text(); }
+    show_pay_notice(e.message || 'The payment could not be started. Please try again.');
+  });
+  return false;
+}
+
+function show_pay_notice(text) {
+  var body = document.getElementById('pay-banner-body');
+  var el = document.getElementById('pay-banner');
+  if (!body || !el) return;
+  body.textContent = text;
+  el.classList.remove('hidden');
+  el.style.display = 'block';
+}
+
+// follow_payment runs when Heleket sends the browser back from its payment
+// page: it asks the server how the payment is going until the page is settled.
+function follow_payment(order) {
+  var tries = 0;
+  // the order id is a reference for its owner, not for the address bar
+  history.replaceState(null, '', location.pathname);
+  show_pay_notice('Waiting for the payment to be confirmed. This message updates by itself.');
+  function later(ms) {
+    if (++tries < 20) live.payTimer = setTimeout(tick, ms);
+    else show_pay_notice('The payment is not confirmed yet. If you have paid, your tests appear by themselves as soon as the network confirms. Reload this page in a few minutes.');
+  }
+  function tick() {
+    api('/api/order/' + encodeURIComponent(order)).then(function (o) {
+      var p = o.plan || {};
+      if (o.status === 'paid') {
+        show_pay_notice('Payment received. ' + (p.active
+          ? 'Your plan runs until ' + fmt_date(p.until) + ', with ' + p.left + (p.left === 1 ? ' test' : ' tests') + ' left this month.'
+          : 'Your tests have been added.'));
+        load_me();
+      } else if (o.status === 'failed') {
+        show_pay_notice('The payment was not completed. Nothing has been added to your account.');
+        load_me();
+      } else {
+        later(3000);
+      }
+    }).catch(function () { later(5000); });
+  }
+  tick();
+}
+
+// ---- account area and limit banner ----
+
 // render_auth fills the account area: login buttons, or the signed-in user.
 function render_auth() {
   var el = document.getElementById('auth-area');
   if (!el) return;
   if (!me.loaded) { el.innerHTML = ''; return; }
-  var paid = !!(me.plan && me.plan.paid);
 
   if (me.authenticated && me.user) {
-    var u = me.user;
-    var meta = paid
-      ? '<span class="auth-pro">Pro</span><span class="auth-meta">until ' + escapeHtml(fmt_date(me.plan.until)) + '</span>'
-      : '<span class="auth-meta">' + escapeHtml(quota_text(me.quota, false)) + '</span>';
+    var u = me.user, p = me.plan || {}, meta;
+    if (!p.active) {
+      meta = '<span class="auth-meta">' + escapeHtml(quota_text(me.quota)) + '</span>';
+    } else if (me.quota && me.quota.kind === 'plan') {
+      meta = '<span class="auth-pro">Pro</span><span class="auth-meta">' + escapeHtml(quota_text(me.quota)) +
+        ' · until ' + escapeHtml(fmt_date(p.until)) + '</span>';
+    } else {
+      // the month's tests are used up; the free ones are counting now
+      meta = '<span class="auth-pro">Pro</span><span class="auth-meta">This month’s ' + escapeHtml(p.tests) + ' tests are used' +
+        (p.month_ends < p.until ? ' · more on ' + escapeHtml(fmt_date(p.month_ends)) : '') + '</span>' +
+        '<span class="auth-meta">' + escapeHtml(quota_text(me.quota)) + '</span>';
+    }
     el.innerHTML = '<span class="auth-user">' +
       (u.picture ? '<img src="' + escapeHtml(u.picture) + '" alt="" referrerpolicy="no-referrer" />' : '') +
       '<span class="auth-name" title="' + escapeHtml(u.account || '') + '">' +
       escapeHtml(u.name || u.email || u.username || 'Account') + '</span></span>' + meta +
+      buy_button() +
       '<a class="auth-logout" href="#" onclick="return logout(event)">Log out</a>';
     return;
   }
 
   var html = '';
   if (me.login.google) html += '<a class="siwg" href="/auth/google/start"><span class="g-badge">' + GOOGLE_G + '</span>Sign in with Google</a>';
-  if (!paid) {
-    var left = quota_text(me.quota, false);
-    if (left) html += '<span class="auth-quota">' + escapeHtml(left) + '</span>';
-  }
+  var left = quota_text(me.quota);
+  if (left) html += '<span class="auth-quota">' + escapeHtml(left) + '</span>';
   el.innerHTML = html;
 }
 
@@ -513,20 +599,25 @@ function logout(ev) {
 
 function show_limit_banner() {
   var q = me.quota || {};
-  var limit = q.limit || (me.limits && me.limits.free) || 'the day’s';
+  var limit = q.limit || me.free_limit || 'the day’s';
+  var p = me.plan || {};
   var text;
-  if (me.plan && me.plan.paid) {
-    text = 'You have used today’s Pro allowance of ' + limit + ' tests.';
+  if (me.authenticated && p.active && p.tests) {
+    text = 'You have used this month’s ' + escapeHtml(p.tests) + ' tests of your plan and all ' + escapeHtml(limit) + ' free tests for today.';
   } else if (me.authenticated) {
-    text = 'You have used all ' + limit + ' free tests on this account for today. ' +
-      (me.pro_contact ? escapeHtml(me.pro_contact) : 'Pro accounts get more tests every day.');
+    text = 'You have used all ' + escapeHtml(limit) + ' free tests on this account for today.';
   } else {
-    var can = me.login.google;
-    text = 'You have used all ' + limit + ' free tests from this address for today. ' +
-      (can ? 'Logging in gives you your own free tests.' : 'The limit lifts at midnight UTC.');
+    text = 'You have used all ' + escapeHtml(limit) + ' free tests from this address for today.';
   }
-  document.getElementById('limit-banner-body').innerHTML = text +
-    ' <span class="auth-meta">Resets at 00:00 UTC.</span>';
+  var next = 'The limit lifts at midnight UTC.';
+  if (can_buy()) next = buy_button('auth-buy-lg') + ' <span class="auth-meta">The limit lifts at midnight UTC.</span>';
+  else if (!me.authenticated && me.offer && me.offer.available) {
+    next = 'Sign in with Google, then ' + escapeHtml(offer_text().charAt(0).toLowerCase() + offer_text().slice(1)) +
+      '. <span class="auth-meta">The limit lifts at midnight UTC.</span>';
+  } else if (me.pro_contact) {
+    next = escapeHtml(me.pro_contact) + ' <span class="auth-meta">The limit lifts at midnight UTC.</span>';
+  }
+  document.getElementById('limit-banner-body').innerHTML = text + ' ' + next;
   var el = document.getElementById('limit-banner');
   el.classList.remove('hidden');
   el.style.display = 'block';
@@ -544,7 +635,7 @@ function hide_limit_banner() {
 function show_idle_hint() {
   live.idle = true;
   document.getElementById('page_title').textContent = 'Check a host or an IP address';
-  var left = quota_text(me.quota, false);
+  var left = quota_text(me.quota);
   document.getElementById('nodes_tbody').innerHTML =
     '<tr><td colspan="4"><div class="idle-hint">Enter a hostname or IP address above, then pick Ping, HTTP, TCP port, UDP port, DNS or Xray. ' +
     'Each check is one test — ' + escapeHtml(left ? left.charAt(0).toLowerCase() + left.slice(1) + '.' : 'a few tests are free every day.') +
@@ -597,7 +688,7 @@ async function boot_live() {
     var el = document.getElementById('live-nodes-count');
     if (el) el.textContent = h.connected_nodes;
   }).catch(function () {});
-  load_me();
+  await load_me();
 
   var params = new URLSearchParams(location.search);
   var report = params.get('report');
@@ -609,6 +700,9 @@ async function boot_live() {
   // No check on arrival: it would silently use up one of the day's free
   // tests, including on the way back from a login.
   show_idle_hint();
+  // back from the payment page: say whether the payment has arrived
+  var paid = params.get('paid');
+  if (paid && /^[A-Za-z0-9_-]{1,64}$/.test(paid)) follow_payment(paid);
 }
 
 function set_live_title(tool, target, port) {
@@ -642,13 +736,13 @@ function run_check(tool, target, port) {
     body: JSON.stringify({ probe: tool, target: target, port: live.port })
   }).then(function (resp) {
     live.checkId = resp.request_id;
-    if (resp.quota) { me.quota = resp.quota; render_auth(); }
+    load_me(); // a test was taken: the account area shows what is left
     poll_report();
   }).catch(function (e) {
     if (e.status === 429) {
       // the day's allowance is spent: say so, and how to get more
       if (e.data && e.data.quota) me.quota = e.data.quota;
-      render_auth();
+      load_me();
       document.getElementById('nodes_tbody').innerHTML = '';
       show_limit_banner();
     } else {

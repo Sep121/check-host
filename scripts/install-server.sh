@@ -324,10 +324,16 @@ ADMIN_TOKEN=$ADMIN_TOKEN
 # login stays off until CH_BASE_URL and the client id + secret are set.
 #CH_BASE_URL=https://your-domain.example
 #CH_FREE_DAILY_LIMIT=5
-#CH_PAID_DAILY_LIMIT=500
-#CH_PAID_PLAN_DAYS=30
+# One payment buys a month of CH_PRO_TESTS tests for CH_PRO_PRICE USD, taken in
+# crypto by Heleket (payments off until CH_HELEKET_MERCHANT and
+# CH_HELEKET_API_KEY are both set).
+#CH_PRO_PRICE=1
+#CH_PRO_TESTS=500
+#CH_PRO_DAYS=30
 #CH_GOOGLE_CLIENT_ID=
 #CH_GOOGLE_CLIENT_SECRET=
+#CH_HELEKET_MERCHANT=
+#CH_HELEKET_API_KEY=
 EOF
     chmod 600 "$ENV_FILE"
     echo "==> generated ADMIN_TOKEN in $ENV_FILE (mode 600)"

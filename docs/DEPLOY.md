@@ -241,6 +241,12 @@ day, counted per IP address when not signed in and per account when signed in;
 the day resets at 00:00 UTC. A check that does not start never costs a test.
 Over the limit `POST /api/check` answers `429` with a `Retry-After` header.
 
+A signed-in user can buy a **paid month**: `CH_PRO_TESTS` tests to use within
+`CH_PRO_DAYS` days, for `CH_PRO_PRICE` USD, paid in crypto through Heleket. The
+next payment buys the month after the current one; if the current month's tests
+are used up already, it starts at once. Unused tests do not carry over. While a
+plan runs, tests come out of the month first, then out of the free ones.
+
 All settings are environment variables in `/etc/default/check-host-server`
 (and flags of the same name with dashes). Each one is optional; the binary
 falls back to the default when it is missing, which is why an older env file
@@ -250,9 +256,11 @@ keeps working after an upgrade.
 |---|---|---|
 | `CH_BASE_URL` | *(empty)* | Public origin of the site, e.g. `https://check-host.cv`. Logins stay off without it. |
 | `CH_FREE_DAILY_LIMIT` | `5` | Free tests per day. `0` switches the limit off. |
-| `CH_PAID_DAILY_LIMIT` | `500` | Tests per day for accounts with a paid plan. `0` = no limit. |
-| `CH_PAID_PLAN_DAYS` | `30` | Days one payment adds. |
-| `CH_PRO_CONTACT` | *(empty)* | How unpaid users can upgrade; shown in the limit message. |
+| `CH_PRO_PRICE` | `1` | Price of a paid month, in USD. |
+| `CH_PRO_TESTS` | `500` | Tests a paid month holds. `0` = no limit. |
+| `CH_PRO_DAYS` | `30` | Days in a paid month. |
+| `CH_HELEKET_MERCHANT`, `CH_HELEKET_API_KEY` | *(empty)* | Heleket payments; off until both are set. |
+| `CH_PRO_CONTACT` | *(empty)* | How users can reach you while payments are off; shown in the limit message. |
 | `CH_GOOGLE_CLIENT_ID`, `CH_GOOGLE_CLIENT_SECRET` | *(empty)* | Google login; off until both are set. |
 
 The web UI shows the Google button once the credentials are set and nothing
@@ -284,15 +292,44 @@ instance that is reachable directly counts every visitor as "the proxy".
 
 4. Copy the client id and secret into the env file.
 
+### Heleket: Merchant ID and payment API key
+
+Heleket ([doc.heleket.hk](https://doc.heleket.hk/host-to-host)) takes the crypto
+payment. You need two values from its dashboard:
+
+1. **Business → Merchants → Merchant settings**: the **Merchant ID**.
+2. On the same page, once the merchant is approved: the **Payment API key**.
+   (The payout API key is a different one and is not needed to accept payments.)
+
+Put both in the env file and restart. Heleket sends its notifications to
+`https://your-domain.example/pay/heleket/callback`, so that address has to be
+reachable through the reverse proxy; nothing needs to be configured on Heleket's
+side for it.
+
+How a payment runs: `POST /api/buy` asks Heleket for an invoice of `CH_PRO_PRICE`
+USD and sends the browser to Heleket's payment page, where the customer picks the
+currency. Heleket then POSTs every change of the invoice to the callback address;
+the server checks the signature (made with the payment API key) and the amount,
+and grants the month when the status is `paid` or `paid_over` — only the first
+time, so repeated notifications never pay out twice. When the customer comes
+back, the page also asks Heleket directly about the invoice, which covers a
+notification that is late or lost. A refund is recorded against the order but
+does not take the plan away: revoke it by hand if you refund someone.
+
+```sh
+TOK=$(grep '^ADMIN_TOKEN=' /etc/default/check-host-server | cut -d= -f2)
+curl -s -H "X-Admin-Token: $TOK" http://127.0.0.1:8437/admin/api/orders
+```
+
 ### Recording a payment by hand
 
-There is no payment gateway yet. Whatever way you take the money, the account
-key is what identifies a paying user (it is shown to them when signed in):
+Whatever way you take the money, the account key is what identifies a paying
+user (it is listed by `/admin/api/users`):
 
 ```sh
 TOK=$(grep '^ADMIN_TOKEN=' /etc/default/check-host-server | cut -d= -f2)
 curl -s -H "X-Admin-Token: $TOK" http://127.0.0.1:8437/admin/api/users
-# add 30 days, counted from today or from the current end of the plan
+# give a paid month of 30 days (the next month, if a plan is running already)
 curl -s -X POST -H "X-Admin-Token: $TOK" -H 'Content-Type: application/json' \
   -d '{"days":30}' http://127.0.0.1:8437/admin/api/user/google:1234567890/plan
 # {"days":0} takes the plan away; these suspend / restore an account

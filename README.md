@@ -94,7 +94,10 @@ same node id. Point it somewhere else with `-server ws://your-host/ws/node`.
 |---|---|
 | `POST /api/check` | `{probe: ping\|http\|tcp\|udp\|dns\|xray, target, port?, max_nodes?}` → `{request_id, quota, ...}`. Each call is one test against the caller's daily limit; over the limit it answers `429` with `Retry-After` |
 | `GET /api/check/{id}` | report with one row per node (status, rtt, resolved IP) |
-| `GET /api/me` | who is signed in, today's remaining tests, which logins the site offers |
+| `GET /api/me` | who is signed in, the plan and the tests left, what a payment buys, which logins the site offers |
+| `POST /api/buy` | signed in: opens a crypto payment for one month → `{url, order}`; the browser is sent to Heleket's payment page |
+| `GET /api/order/{id}` | how one of the caller's payments is going (`pending`, `paid`, `failed`); asks Heleket for a pending one |
+| `POST /pay/heleket/callback` | where Heleket announces a payment; the report is believed only with a valid signature |
 | `GET /auth/google/start` | begin a sign-in (OpenID Connect); Google returns to `/auth/google/callback` |
 | `POST /auth/logout` | end the session |
 | `GET /api/nodes` | active node list (country, city, ISP, ASN) |
@@ -102,29 +105,39 @@ same node id. Point it somewhere else with `-server ws://your-host/ws/node`.
 | `WS /ws/node` | donated nodes connect here (JSON messages, see `internal/proto`) |
 | `GET /admin/api/nodes` + `/admin/api/node/{id}/{ban\|unban}` | admin (needs `X-Admin-Token`) |
 | `GET /admin/api/users`, `POST /admin/api/user/{account}/{plan\|ban\|unban}` | admin: accounts and their plans (needs `X-Admin-Token`) |
+| `GET /admin/api/orders` | admin: every payment, newest first (needs `X-Admin-Token`) |
 
 Reports are permanent links: `http://your-host/?report=<request_id>`. Reading a
 report is free.
 
 ## Accounts, daily limits and paid plans
 
-Every check is one **test**, and each visitor has a daily allowance of free
-tests (`CH_FREE_DAILY_LIMIT`, default 5) that resets at 00:00 UTC:
+Every check is one **test**. Each visitor has a daily allowance of free tests
+(`CH_FREE_DAILY_LIMIT`, default 5) that resets at 00:00 UTC — counted per IP
+address when not signed in, and per account when signed in.
 
-- not signed in: counted per IP address — the one the reverse proxy reports
-- signed in: counted per account
-- a paid plan raises the limit (`CH_PAID_DAILY_LIMIT`, default 500)
+A **paid plan** holds more: one payment of `CH_PRO_PRICE` USD (default 1) buys a
+month of `CH_PRO_DAYS` days (default 30) with `CH_PRO_TESTS` tests (default 500).
+The next payment buys the month after it, unless the current month's tests are
+used up already, in which case the new month starts at once. Tests not used in
+their month do not carry over. While a plan runs, a test comes out of the month
+first and then out of the free ones for the day.
 
 A check that does not start — over the limit, an invalid target, no node
 online — never uses up a test.
 
 Signing in is **Sign in with Google** (OpenID Connect, see
-`internal/server/auth`). It stays off until its credentials are set. The settings
-and where the credentials come from are in [docs/DEPLOY.md](docs/DEPLOY.md), section 11.
+`internal/server/auth`). It stays off until its credentials are set.
 
-There is no payment gateway yet. An operator who takes a payment by hand records
-it with `POST /admin/api/user/{account}/plan {"days":30}`; the account key is
-shown to the signed-in user and listed by `GET /admin/api/users`.
+Payments are taken by **Heleket** in crypto (`internal/server/heleket`): the
+signed-in user is sent to Heleket's payment page, and the month is granted when
+Heleket's signed callback reports the money arrived — once, however many times
+the report is delivered. Buying needs an account, and payments stay off until
+`CH_HELEKET_MERCHANT` and `CH_HELEKET_API_KEY` are set. The settings and where
+the credentials come from are in [docs/DEPLOY.md](docs/DEPLOY.md), section 11.
+An operator who takes a payment by hand records it with
+`POST /admin/api/user/{account}/plan {"days":30}`; the account key is listed by
+`GET /admin/api/users`, and every payment by `GET /admin/api/orders`.
 
 ## Building from source
 

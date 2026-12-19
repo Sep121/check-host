@@ -16,21 +16,35 @@ type fixture struct {
 	l  *Limiter
 }
 
-func newFixture(t *testing.T, free, paid int) *fixture {
+var (
+	base  = time.Date(2026, 12, 18, 23, 59, 30, 0, time.UTC)
+	month = 30 * 24 * time.Hour
+)
+
+func newFixture(t *testing.T, free, monthTests int) *fixture {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "quota.db"))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return &fixture{st: st, l: New(st, free, paid)}
+	return &fixture{st: st, l: New(st, free, monthTests, month)}
 }
-
-var base = time.Date(2026, 12, 18, 23, 59, 30, 0, time.UTC)
 
 func (f *fixture) setClock(t *testing.T, now time.Time) {
 	t.Helper()
 	f.l.now = func() time.Time { return now }
+}
+
+// withPlan gives the store an account, google:1, whose plan starts at start.
+func (f *fixture) withPlan(t *testing.T, start time.Time) {
+	t.Helper()
+	if err := f.st.PutUser(store.User{Key: "google:1", Provider: "google", Subject: "1", CreatedAt: start}); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	if _, err := f.st.GrantMonth("google:1", month, f.l.MonthTests(), start); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
 }
 
 func TestReserveStopsAtTheLimitAndRefunds(t *testing.T) {
@@ -38,76 +52,84 @@ func TestReserveStopsAtTheLimitAndRefunds(t *testing.T) {
 	f.setClock(t, base)
 	const subject = "ip:203.0.113.7"
 
-	if err := f.l.Reserve(subject, f.l.LimitFor(false)); err != nil {
-		t.Fatalf("1st reserve: %v", err)
+	for i := 1; i <= 2; i++ {
+		st, err := f.l.Reserve(subject, "")
+		if err != nil || st.Kind != Free || st.Used != i || st.Remaining != 2-i {
+			t.Fatalf("reserve %d = %+v, %v", i, st, err)
+		}
 	}
-	if err := f.l.Reserve(subject, f.l.LimitFor(false)); err != nil {
-		t.Fatalf("2nd reserve: %v", err)
+	full, err := f.l.Reserve(subject, "")
+	if !errors.Is(err, ErrExceeded) || full.Used != 2 || full.Remaining != 0 || full.Limit != 2 || full.Kind != Free {
+		t.Fatalf("3rd reserve = %+v, %v, want the full free allowance with ErrExceeded", full, err)
 	}
-	if err := f.l.Reserve(subject, f.l.LimitFor(false)); !errors.Is(err, ErrExceeded) {
-		t.Fatalf("3rd reserve: err = %v, want ErrExceeded", err)
+	got := f.l.Status(subject, "")
+	if got.Used != 2 || got.Remaining != 0 || got.Limit != 2 || got.Kind != Free || got.Unlimited {
+		t.Fatalf("Status = %+v, want 2 used / 0 left of 2", got)
 	}
-	// the check the 2nd unit was taken for never started
-	f.l.Release(subject)
-	if err := f.l.Reserve(subject, f.l.LimitFor(false)); err != nil {
-		t.Fatalf("reserve after refund: %v", err)
+	if got := f.l.Status(subject, ""); got.Used != 2 || got.Remaining != 0 || got.Limit != 2 || got.Kind != Free || got.Unlimited {
+		t.Fatalf("Status = %+v, want 2 used / 0 left of 2", got)
+	}
+	if want := base.Add(30 * time.Second); !got.ResetsAt.Equal(want) {
+		t.Fatalf("ResetsAt = %v, want %v (midnight UTC)", got.ResetsAt, want)
 	}
 
-	st := f.l.Status(subject, f.l.LimitFor(false))
-	if st.Used != 2 || st.Remaining != 0 || st.Limit != 2 || st.Unlimited {
-		t.Fatalf("Status = %+v, want 2 used / 0 left of 2", st)
-	}
-	if want := base.Add(30 * time.Second); !st.ResetsAt.Equal(want) {
-		t.Fatalf("ResetsAt = %v, want %v (midnight UTC)", st.ResetsAt, want)
+	// the check the 2nd unit was taken for never started
+	f.l.Release(subject, full)
+	if st, err := f.l.Reserve(subject, ""); err != nil || st.Used != 2 {
+		t.Fatalf("reserve after refund = %+v, %v", st, err)
 	}
 }
 
 func TestLimitResetsAtMidnightUTC(t *testing.T) {
 	f := newFixture(t, 1, 100)
-	const subject = "user:google:1"
+	const subject = "ip:203.0.113.7"
 	f.setClock(t, base)
-	if err := f.l.Reserve(subject, 1); err != nil {
+	if _, err := f.l.Reserve(subject, ""); err != nil {
 		t.Fatalf("before midnight: %v", err)
 	}
-	if err := f.l.Reserve(subject, 1); !errors.Is(err, ErrExceeded) {
+	if _, err := f.l.Reserve(subject, ""); !errors.Is(err, ErrExceeded) {
 		t.Fatalf("still before midnight: err = %v, want ErrExceeded", err)
 	}
 	f.setClock(t, base.Add(30*time.Second)) // 00:00:00 UTC of the next day
-	if err := f.l.Reserve(subject, 1); err != nil {
+	if _, err := f.l.Reserve(subject, ""); err != nil {
 		t.Fatalf("after midnight: %v", err)
 	}
 }
 
 func TestUnlimitedAndDisabledLimits(t *testing.T) {
-	f := newFixture(t, 5, 0) // paid = 0 means no limit for paid users
+	f := newFixture(t, 0, 0) // nothing is counted
+	f.withPlan(t, base)
 	f.setClock(t, base)
 	for i := 0; i < 50; i++ {
-		if err := f.l.Reserve("user:google:1", f.l.LimitFor(true)); err != nil {
-			t.Fatalf("paid reserve %d: %v", i+1, err)
+		st, err := f.l.Reserve("user:google:1", "google:1")
+		if err != nil || !st.Unlimited || st.Used != 0 {
+			t.Fatalf("uncounted reserve %d = %+v, %v", i+1, st, err)
 		}
 	}
-	if st := f.l.Status("user:google:1", 0); !st.Unlimited || st.Used != 0 {
-		t.Fatalf("unlimited Status = %+v, want Unlimited with nothing counted", st)
+	if st := f.l.Status("user:google:1", "google:1"); !st.Unlimited || st.Used != 0 {
+		t.Fatalf("plan Status = %+v, want Unlimited with nothing counted", st)
 	}
-	// a disabled free limit (0) reserves nothing either
-	if err := f.l.Reserve("ip:203.0.113.7", 0); err != nil {
-		t.Fatalf("disabled limit reserve: %v", err)
+	// an anonymous visitor with the free limit switched off
+	st, err := f.l.Reserve("ip:203.0.113.7", "")
+	if err != nil || !st.Unlimited || st.Kind != Free {
+		t.Fatalf("disabled free limit = %+v, %v", st, err)
 	}
 	if got := f.st.QuotaUsed("20261218|ip:203.0.113.7"); got != 0 {
 		t.Fatalf("disabled limit still counted %d", got)
 	}
+	f.l.Release("ip:203.0.113.7", st) // nothing to give back, and nothing to break
 }
 
 func TestSubjectsAreIndependent(t *testing.T) {
 	f := newFixture(t, 1, 100)
 	f.setClock(t, base)
 	for _, s := range []string{"ip:203.0.113.7", "ip:203.0.113.8", "user:google:1", "user:google:2"} {
-		if err := f.l.Reserve(s, 1); err != nil {
+		if _, err := f.l.Reserve(s, ""); err != nil {
 			t.Fatalf("first reserve for %s: %v", s, err)
 		}
 	}
 	for _, s := range []string{"ip:203.0.113.7", "user:google:1"} {
-		if err := f.l.Reserve(s, 1); !errors.Is(err, ErrExceeded) {
+		if _, err := f.l.Reserve(s, ""); !errors.Is(err, ErrExceeded) {
 			t.Fatalf("second reserve for %s: err = %v, want ErrExceeded", s, err)
 		}
 	}
@@ -123,7 +145,7 @@ func TestParallelReservationsNeverExceedTheLimit(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := f.l.Reserve(subject, f.l.LimitFor(false)); err == nil {
+			if _, err := f.l.Reserve(subject, ""); err == nil {
 				ok.Add(1)
 			}
 		}()
@@ -148,5 +170,87 @@ func TestCleanupKeepsYesterdayAndToday(t *testing.T) {
 	}
 	if got := f.st.QuotaUsed("20261217|ip:203.0.113.7"); got != 1 {
 		t.Fatalf("yesterday's counter = %d, want kept", got)
+	}
+}
+
+func TestPaidTestsComeFirstAndRunOutPerMonth(t *testing.T) {
+	f := newFixture(t, 2, 3)
+	f.setClock(t, base)
+	const subject = "user:google:1"
+
+	// an account without a plan draws on the free tests
+	if st, err := f.l.Reserve(subject, "google:1"); err != nil || st.Kind != Free || st.Used != 1 {
+		t.Fatalf("reserve without a plan = %+v, %v", st, err)
+	}
+
+	f.withPlan(t, base)
+	for i := 0; i < 2; i++ { // three months in all, to see the count restart
+		if _, err := f.st.GrantMonth("google:1", month, 3, base); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+	}
+	// with a plan the paid tests come first; the free one stays where it was
+	for i := 1; i <= 3; i++ {
+		st, err := f.l.Reserve(subject, "google:1")
+		if err != nil || st.Kind != Plan || st.Used != i || st.Remaining != 3-i || st.Limit != 3 {
+			t.Fatalf("plan reserve %d = %+v, %v", i, st, err)
+		}
+		if want := base.Add(month); !st.ResetsAt.Equal(want) {
+			t.Fatalf("plan ResetsAt = %v, want the end of the month %v", st.ResetsAt, want)
+		}
+	}
+	if st := f.l.Status(subject, "google:1"); st.Kind != Free {
+		t.Fatalf("Status with the month used up = %+v, want the free allowance", st)
+	}
+
+	// the month is spent: the free tests carry on, then ErrExceeded
+	if st, err := f.l.Reserve(subject, "google:1"); err != nil || st.Kind != Free || st.Used != 2 {
+		t.Fatalf("reserve after the month = %+v, %v", st, err)
+	}
+	if _, err := f.l.Reserve(subject, "google:1"); !errors.Is(err, ErrExceeded) {
+		t.Fatalf("reserve with nothing left: err = %v, want ErrExceeded", err)
+	}
+
+	// midnight gives back the free tests, not the month's
+	f.setClock(t, base.Add(30*time.Second))
+	if st, err := f.l.Reserve(subject, "google:1"); err != nil || st.Kind != Free || st.Used != 1 {
+		t.Fatalf("first free test after midnight = %+v, %v", st, err)
+	}
+
+	// a new month starts a new count
+	f.setClock(t, base.Add(month))
+	if st, err := f.l.Reserve(subject, "google:1"); err != nil || st.Kind != Plan || st.Used != 1 || st.Remaining != 2 {
+		t.Fatalf("reserve in the next month = %+v, %v", st, err)
+	}
+
+	// a test taken and not used goes back to the month it came from
+	taken, err := f.l.Reserve(subject, "google:1")
+	if err != nil || taken.Kind != Plan {
+		t.Fatalf("reserve = %+v, %v, want the plan", taken, err)
+	}
+	f.l.Release(subject, taken)
+	if st := f.l.Status(subject, "google:1"); st.Kind != Plan || st.Used != 1 {
+		t.Fatalf("Status after a returned plan test = %+v, want 1 used", st)
+	}
+	// giving back a test of the month before leaves this month alone
+	f.setClock(t, base.Add(2*month))
+	if _, err := f.l.Reserve(subject, "google:1"); err != nil {
+		t.Fatalf("reserve two months in: %v", err)
+	}
+	f.l.Release(subject, taken)
+	if st := f.l.Status(subject, "google:1"); st.Used != 1 {
+		t.Fatalf("Status after returning last month's test = %+v, want this month untouched", st)
+	}
+}
+
+func TestPlanTestsEndWithThePlan(t *testing.T) {
+	f := newFixture(t, 5, 100)
+	f.withPlan(t, base)
+	f.setClock(t, base.Add(month+time.Second))
+	if st, err := f.l.Reserve("user:google:1", "google:1"); err != nil || st.Kind != Free {
+		t.Fatalf("reserve after the plan ended = %+v, %v, want the free allowance", st, err)
+	}
+	if st := f.l.Status("user:google:1", "google:1"); st.Kind != Free {
+		t.Fatalf("Status after the plan ended = %+v, want the free allowance", st)
 	}
 }

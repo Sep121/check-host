@@ -188,30 +188,3 @@ func TestSessionCleanup(t *testing.T) {
 		t.Fatalf("u2-live after DeleteUserSessions(user:1): %v, want kept", err)
 	}
 }
-
-func TestUserPlanWindow(t *testing.T) {
-	st := testStore(t)
-	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	u := User{Key: "google:42", Provider: "google", Subject: "42", Name: "Ada", CreatedAt: now}
-	if u.HasPlan(now) {
-		t.Fatal("a never-paid user must not count as paid")
-	}
-	u.PlanUntil = now.Add(30 * 24 * time.Hour)
-	if err := st.PutUser(u); err != nil {
-		t.Fatalf("put: %v", err)
-	}
-	got, err := st.GetUser("google:42")
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if !got.HasPlan(now) || got.HasPlan(u.PlanUntil.Add(time.Second)) {
-		t.Fatalf("plan window wrong for %+v", got)
-	}
-	all, err := st.AllUsers()
-	if err != nil || len(all) != 1 || all[0].Name != "Ada" {
-		t.Fatalf("AllUsers = %+v, %v", all, err)
-	}
-	if _, err := st.GetUser("google:43"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("unknown user: err = %v, want ErrNotFound", err)
-	}
-}

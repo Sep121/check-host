@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Sep121/check-host/internal/server/clientip"
+	"github.com/Sep121/check-host/internal/server/heleket"
 	"github.com/Sep121/check-host/internal/server/quota"
 	"github.com/Sep121/check-host/internal/server/store"
 )
@@ -25,6 +26,8 @@ const (
 	cookieOAuth   = "ch_oauth"
 
 	defaultSessionTTL = 30 * 24 * time.Hour
+	// defaultMonth is the length of a paid month when the offer names none.
+	defaultMonth = 30 * 24 * time.Hour
 	// stateTTL is how long a sign-in may take between start and callback.
 	stateTTL = 10 * time.Minute
 	// sessionTokenHex is the length of a session token (24 random bytes).
@@ -43,12 +46,28 @@ type Config struct {
 	BaseURL    string // public origin of the site, e.g. https://check-host.cv
 	Google     Credentials
 	SessionTTL time.Duration // zero = 30 days
-	PlanDays   int           // days one payment adds (shown to the user)
 	// Quota and IPs decide what a request is counted on.
 	Quota *quota.Limiter
 	IPs   *clientip.Resolver
 	// ProContact tells unpaid users how to upgrade; it is shown in the UI.
 	ProContact string
+	// Pay takes the payments for the paid plan; without a gateway they stay off.
+	Pay PayConfig
+}
+
+// PayConfig is the payment gateway and what a payment buys.
+type PayConfig struct {
+	Gateway *heleket.Client
+	Offer   Offer
+}
+
+// Offer is what one payment buys: Days days with Tests tests in each month of
+// that length, for Price in Currency.
+type Offer struct {
+	Price    string // as invoiced, e.g. "1.00"
+	Currency string // e.g. "USD"
+	Tests    int
+	Days     int
 }
 
 // Manager owns accounts, sessions and the sign-in flow.
@@ -57,8 +76,10 @@ type Manager struct {
 	baseURL    string
 	secure     bool
 	sessionTTL time.Duration
-	planDays   int
 	proContact string
+	month      time.Duration // length of the month a payment buys
+	offer      Offer
+	pay        *heleket.Client
 	providers  map[string]*Provider
 	clients    map[string]*oidcClient
 	q          *quota.Limiter
@@ -76,14 +97,16 @@ func New(st *store.Store, cfg Config) (*Manager, error) {
 		ips = cfg.IPs
 	}
 	if cfg.Quota == nil {
-		cfg.Quota = quota.New(st, 0, 0)
+		cfg.Quota = quota.New(st, 0, 0, defaultMonth)
 	}
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	m := &Manager{
 		st:         st,
 		baseURL:    base,
 		sessionTTL: cfg.SessionTTL,
-		planDays:   cfg.PlanDays,
+		month:      defaultMonth,
+		offer:      cfg.Pay.Offer,
+		pay:        cfg.Pay.Gateway,
 		proContact: strings.TrimSpace(cfg.ProContact),
 		providers:  map[string]*Provider{},
 		clients:    map[string]*oidcClient{},
@@ -93,6 +116,9 @@ func New(st *store.Store, cfg Config) (*Manager, error) {
 	}
 	if m.sessionTTL <= 0 {
 		m.sessionTTL = defaultSessionTTL
+	}
+	if m.offer.Days > 0 {
+		m.month = time.Duration(m.offer.Days) * 24 * time.Hour
 	}
 	if base == "" {
 		return m, nil
@@ -110,14 +136,20 @@ func New(st *store.Store, cfg Config) (*Manager, error) {
 	return m, nil
 }
 
-// Identity is who a request acts as, and the allowance that applies to it.
+// Identity is who a request acts as.
 type Identity struct {
 	IP       string     // visitor address as the proxy reported it
 	User     store.User // set when SignedIn
 	SignedIn bool
-	Paid     bool
-	Subject  string // what the daily counter is kept on
-	Limit    int    // daily limit; 0 or less = no limit
+	Subject  string // what the free counter is kept on
+}
+
+// UserKey is the account's key, or empty for an anonymous visitor.
+func (id Identity) UserKey() string {
+	if id.SignedIn {
+		return id.User.Key
+	}
+	return ""
 }
 
 // Identify resolves a request's identity. An unknown, expired or suspended
@@ -125,12 +157,11 @@ type Identity struct {
 func (m *Manager) Identify(r *http.Request) Identity {
 	now := m.now()
 	id := Identity{IP: m.ips.From(r)}
+	id.Subject = clientip.Key(id.IP)
 	if u, ok := m.session(r, now); ok {
-		id.User, id.SignedIn, id.Paid = u, true, u.HasPlan(now)
-		id.Subject, id.Limit = "user:"+u.Key, m.q.LimitFor(id.Paid)
-		return id
+		id.User, id.SignedIn = u, true
+		id.Subject = "user:" + u.Key
 	}
-	id.Subject, id.Limit = clientip.Key(id.IP), m.q.LimitFor(false)
 	return id
 }
 
@@ -298,20 +329,20 @@ func (m *Manager) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 // Me is the payload of GET /api/me: who is signed in, what the plan allows,
-// and which logins the site offers.
+// what the site sells and which logins it offers.
 type Me struct {
 	Authenticated bool            `json:"authenticated"`
 	User          *MeUser         `json:"user,omitempty"`
 	Plan          MePlan          `json:"plan"`
-	Quota         quota.Status    `json:"quota"`
+	Quota         quota.Status    `json:"quota"` // where the next test comes from
 	IP            string          `json:"ip"`
 	Login         map[string]bool `json:"login"`
-	Limits        MeLimits        `json:"limits"`
+	FreeLimit     int             `json:"free_limit"`
+	Offer         MeOffer         `json:"offer"`
 	ProContact    string          `json:"pro_contact,omitempty"`
 }
 
-// MeUser is what a signed-in visitor is shown about themselves. Account is
-// the reference to quote when paying for a plan by hand.
+// MeUser is what a signed-in visitor is shown about themselves.
 type MeUser struct {
 	Account  string `json:"account"`
 	Provider string `json:"provider"`
@@ -323,15 +354,22 @@ type MeUser struct {
 
 // MePlan is the state of the user's paid plan.
 type MePlan struct {
-	Paid  bool      `json:"paid"`
-	Until time.Time `json:"until"`
+	Active    bool      `json:"active"`
+	Until     time.Time `json:"until"` // end of the last month paid for
+	Tests     int       `json:"tests"` // tests one month holds
+	Used      int       `json:"used"`  // tests used in the current month
+	Left      int       `json:"left"`
+	MonthEnds time.Time `json:"month_ends"` // when Used goes back to 0
 }
 
-// MeLimits are the site's daily limits, for the messages in the UI.
-type MeLimits struct {
-	Free     int `json:"free"`
-	Paid     int `json:"paid"`
-	PlanDays int `json:"plan_days"`
+// MeOffer is what one payment buys. Available is false while the site cannot
+// take the payment, for example before the payment credentials are set.
+type MeOffer struct {
+	Available bool   `json:"available"`
+	Price     string `json:"price"`
+	Currency  string `json:"currency"`
+	Tests     int    `json:"tests"`
+	Days      int    `json:"days"`
 }
 
 // HandleMe serves GET /api/me.
@@ -347,11 +385,13 @@ func (m *Manager) HandleMe(w http.ResponseWriter, r *http.Request) {
 
 // Me builds the /api/me payload for an identity.
 func (m *Manager) Me(id Identity) Me {
+	now := m.now()
 	out := Me{
-		Quota:      m.q.Status(id.Subject, id.Limit),
+		Quota:      m.q.Status(id.Subject, id.UserKey()),
 		IP:         id.IP,
 		Login:      map[string]bool{"google": false},
-		Limits:     MeLimits{Free: m.q.LimitFor(false), Paid: m.q.LimitFor(true), PlanDays: m.planDays},
+		FreeLimit:  m.q.FreeLimit(),
+		Offer:      m.offerView(),
 		ProContact: m.proContact,
 	}
 	for name := range m.providers {
@@ -368,9 +408,39 @@ func (m *Manager) Me(id Identity) Me {
 			Username: u.Username,
 			Picture:  u.Picture,
 		}
-		out.Plan = MePlan{Paid: id.Paid, Until: u.PlanUntil}
+		p := u.Plan
+		p.Roll(now, m.month)
+		out.Plan = m.planView(p, now)
 	}
 	return out
+}
+
+// planView describes a plan as the UI shows it.
+func (m *Manager) planView(p store.Plan, now time.Time) MePlan {
+	view := MePlan{Active: p.Active(now), Until: p.Until, Tests: m.q.MonthTests()}
+	if view.Active {
+		view.Used = p.Used
+		view.MonthEnds = p.MonthEnd(m.month)
+		if view.Left = view.Tests - view.Used; view.Left < 0 {
+			view.Left = 0
+		}
+		if view.Tests <= 0 {
+			view.Left = 0
+		}
+	}
+	return view
+}
+
+// offerView is the offer as far as the site can deliver it: nothing can be
+// bought without a working payment gateway or an account to put it on.
+func (m *Manager) offerView() MeOffer {
+	return MeOffer{
+		Available: m.pay.Enabled() && m.offer.Tests > 0 && m.offer.Days > 0 && len(m.providers) > 0,
+		Price:     m.offer.Price,
+		Currency:  m.offer.Currency,
+		Tests:     m.offer.Tests,
+		Days:      m.offer.Days,
+	}
 }
 
 // ---- accounts ----
@@ -381,21 +451,20 @@ func (m *Manager) upsertUser(p *Provider, c *Claims) (store.User, error) {
 		return store.User{}, errors.New("identity has no subject")
 	}
 	key := p.Name + ":" + c.Subject
-	u, err := m.st.GetUser(key)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		u = store.User{Key: key, Provider: p.Name, Subject: c.Subject, CreatedAt: m.now()}
-	case err != nil:
-		return store.User{}, err
-	}
-	// Only a verified email replaces the stored one: an unconfirmed address
-	// is not identity information.
-	if c.EmailVerified && c.Email != "" {
-		u.Email = truncate(c.Email, 320)
-	}
-	u.Name, u.Username, u.Picture = truncate(c.Name, 200), truncate(c.Username, 100), safePicture(c.Picture)
-	u.LastSeen = m.now()
-	return u, m.st.PutUser(u)
+	// one transaction, so a test taken or a month granted meanwhile survives
+	return m.st.UpdateUser(key, func(u *store.User) error {
+		if u.Provider == "" {
+			*u = store.User{Key: key, Provider: p.Name, Subject: c.Subject, CreatedAt: m.now()}
+		}
+		// Only a verified email replaces the stored one: an unconfirmed
+		// address is not identity information.
+		if c.EmailVerified && c.Email != "" {
+			u.Email = truncate(c.Email, 320)
+		}
+		u.Name, u.Username, u.Picture = truncate(c.Name, 200), truncate(c.Username, 100), safePicture(c.Picture)
+		u.LastSeen = m.now()
+		return nil
+	})
 }
 
 // openSession creates a session for u and hands its token to the browser.
@@ -428,24 +497,10 @@ func (m *Manager) openSession(w http.ResponseWriter, r *http.Request, u store.Us
 	return nil
 }
 
-// GrantPlan adds days to a user's paid plan, counted from now or from the
-// current end of the plan, whichever is later. days of 0 or less takes the
-// plan away.
+// GrantPlan gives a user's plan one paid month of the given length; it is how
+// a payment taken by hand is recorded. days of 0 or less takes the plan away.
 func (m *Manager) GrantPlan(key string, days int) (store.User, error) {
-	u, err := m.st.GetUser(key)
-	if err != nil {
-		return u, err
-	}
-	if days <= 0 {
-		u.PlanUntil = time.Time{}
-	} else {
-		from := m.now()
-		if u.PlanUntil.After(from) {
-			from = u.PlanUntil
-		}
-		u.PlanUntil = from.Add(time.Duration(days) * 24 * time.Hour)
-	}
-	return u, m.st.PutUser(u)
+	return m.st.GrantMonth(key, time.Duration(days)*24*time.Hour, m.q.MonthTests(), m.now())
 }
 
 // SetBanned suspends or restores a user; suspending ends their sessions.
@@ -468,8 +523,8 @@ func (m *Manager) SetBanned(key string, banned bool) (store.User, error) {
 
 // ---- housekeeping ----
 
-// Cleanup removes ended sessions, expired sign-in attempts and the counters
-// of days before yesterday.
+// Cleanup removes ended sessions, expired sign-in attempts, the counters of
+// days before yesterday and long-dead payment orders.
 func (m *Manager) Cleanup() error {
 	now := m.now()
 	var firstErr error
@@ -483,6 +538,8 @@ func (m *Manager) Cleanup() error {
 	_, err = m.st.DeleteExpiredOAuthStates(now)
 	note(err)
 	_, err = m.q.Cleanup()
+	note(err)
+	_, err = m.st.DeleteDeadOrders(now.Add(-7 * 24 * time.Hour))
 	note(err)
 	return firstErr
 }

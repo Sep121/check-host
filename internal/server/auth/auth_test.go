@@ -212,8 +212,7 @@ func newFixture(t *testing.T) *fixture {
 		BaseURL:    "https://check-host.test",
 		Google:     Credentials{ClientID: "client-123", ClientSecret: "secret"},
 		SessionTTL: time.Hour,
-		PlanDays:   30,
-		Quota:      quota.New(st, 5, 500),
+		Quota:      quota.New(st, 5, 500, 30*24*time.Hour),
 		IPs:        ips,
 		ProContact: "pay the site owner",
 	})
@@ -383,14 +382,14 @@ func TestAuthorizationRequestAndSession(t *testing.T) {
 	req := f.get("/api/me", sess)
 	me := meOf(t, f.m, req)
 	if !me.Authenticated || me.User == nil || me.User.Account != "google:user-1" || me.User.Provider != "google" ||
-		me.User.Name != "Ada Lovelace" || me.Plan.Paid || !me.Login["google"] {
+		me.User.Name != "Ada Lovelace" || me.Plan.Active || !me.Login["google"] {
 		t.Fatalf("me after login = %+v", me)
 	}
 	if me.Quota.Limit != 5 || me.Quota.Used != 0 || me.Quota.Remaining != 5 || me.IP != "203.0.113.7" {
 		t.Fatalf("me.quota = %+v, want 0 of 5 free", me.Quota)
 	}
-	if me.Limits != (MeLimits{Free: 5, Paid: 500, PlanDays: 30}) || me.ProContact != "pay the site owner" {
-		t.Fatalf("me.limits/pro = %+v / %q", me.Limits, me.ProContact)
+	if me.FreeLimit != 5 || me.Offer.Available || me.ProContact != "pay the site owner" {
+		t.Fatalf("me.free_limit/offer/pro = %d / %+v / %q", me.FreeLimit, me.Offer, me.ProContact)
 	}
 
 	// a second sign-in of the same identity reuses the account, and the
@@ -698,10 +697,10 @@ func TestSessionRules(t *testing.T) {
 	}
 }
 
-func TestIdentifyCountsAnonymousPerAddressAndPaidPerAccount(t *testing.T) {
+func TestIdentifyCountsAnonymousPerAddressAndPlansPerAccount(t *testing.T) {
 	f := newFixture(t)
 	anon := f.m.Identify(f.get("/api/me"))
-	if anon.SignedIn || anon.Subject != "ip:203.0.113.7" || anon.Limit != 5 || anon.IP != "203.0.113.7" {
+	if anon.SignedIn || anon.Subject != "ip:203.0.113.7" || anon.IP != "203.0.113.7" || anon.UserKey() != "" {
 		t.Fatalf("anonymous identity = %+v", anon)
 	}
 	direct := f.get("/api/me")
@@ -715,28 +714,31 @@ func TestIdentifyCountsAnonymousPerAddressAndPaidPerAccount(t *testing.T) {
 	}
 
 	_, req := f.login(t, "google", nil)
-	if id := f.m.Identify(req); !id.SignedIn || id.Subject != "user:google:user-1" || id.Limit != 5 || id.Paid {
+	if id := f.m.Identify(req); !id.SignedIn || id.Subject != "user:google:user-1" || id.UserKey() != "google:user-1" {
 		t.Fatalf("signed-in identity = %+v", id)
 	}
+	if me := meOf(t, f.m, req); me.Plan.Active || me.Plan.Tests != 500 || me.FreeLimit != 5 || me.Quota.Kind != quota.Free {
+		t.Fatalf("me for a visitor who never paid: plan %+v, quota %+v", me.Plan, me.Quota)
+	}
+
+	// a payment taken by hand: one month, and the next payment buys the month after it
 	u, err := f.m.GrantPlan("google:user-1", 30)
 	if err != nil {
 		t.Fatalf("grant: %v", err)
 	}
-	if !u.PlanUntil.Equal(f.now.Add(30 * 24 * time.Hour)) {
-		t.Fatalf("plan until %v", u.PlanUntil)
+	if !u.Plan.Start.Equal(base) || !u.Plan.Until.Equal(base.Add(30*24*time.Hour)) {
+		t.Fatalf("plan after a grant = %+v", u.Plan)
 	}
-	if id := f.m.Identify(req); !id.Paid || id.Limit != 500 {
-		t.Fatalf("paid identity = %+v", id)
+	me := meOf(t, f.m, req)
+	if !me.Plan.Active || !me.Plan.Until.Equal(base.Add(30*24*time.Hour)) || me.Plan.Left != 500 ||
+		me.Plan.Used != 0 || me.Quota.Kind != quota.Plan || me.Quota.Remaining != 500 {
+		t.Fatalf("me after a grant: plan %+v, quota %+v", me.Plan, me.Quota)
 	}
-	if me := meOf(t, f.m, req); !me.Plan.Paid || !me.Plan.Until.Equal(base.Add(30*24*time.Hour)) {
-		t.Fatalf("me.plan = %+v", me.Plan)
-	}
-	// a second payment extends from the current end, not from today
 	f.tick(10 * 24 * time.Hour)
-	if u, _ = f.m.GrantPlan("google:user-1", 30); !u.PlanUntil.Equal(base.Add(60 * 24 * time.Hour)) {
-		t.Fatalf("extended plan until %v, want 60 days after the first payment", u.PlanUntil)
+	if u, _ = f.m.GrantPlan("google:user-1", 30); !u.Plan.Until.Equal(base.Add(60 * 24 * time.Hour)) {
+		t.Fatalf("extended plan until %v, want 60 days after the first payment", u.Plan.Until)
 	}
-	if u, _ = f.m.GrantPlan("google:user-1", 0); u.HasPlan(f.now) {
+	if u, _ = f.m.GrantPlan("google:user-1", 0); u.Plan.Active(f.now) {
 		t.Fatal("a grant of 0 days must take the plan away")
 	}
 	if _, err := f.m.GrantPlan("google:nobody", 30); !errors.Is(err, store.ErrNotFound) {

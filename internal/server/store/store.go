@@ -1,5 +1,6 @@
-// Package store persists nodes, checks and per-node task results in a
-// single bbolt database file. Pure Go, no CGO, no external services.
+// Package store persists nodes, checks and per-node task results, and the
+// accounts, daily counters and payment orders around them, in a single bbolt
+// database file. Pure Go, no CGO, no external services.
 package store
 
 import (
@@ -20,6 +21,7 @@ var (
 	bucketSessions = []byte("sessions")
 	bucketOAuth    = []byte("oauth_states")
 	bucketQuota    = []byte("quota")
+	bucketOrders   = []byte("orders")
 )
 
 // ErrNotFound is returned when a key is missing.
@@ -83,7 +85,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketNodes, bucketCheck, bucketUsers, bucketSessions, bucketOAuth, bucketQuota} {
+		for _, b := range [][]byte{bucketNodes, bucketCheck, bucketUsers, bucketSessions, bucketOAuth, bucketQuota, bucketOrders} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}

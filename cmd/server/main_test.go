@@ -40,7 +40,7 @@ func newFixture(t *testing.T, free int) *fixture {
 	t.Cleanup(func() { _ = st.Close() })
 	gr := geo.New() // a loopback node resolves without any network access
 	h := hub.New(st, gr)
-	f := &fixture{st: st, hub: h, d: jobs.New(st, h, gr), q: quota.New(st, free, 0)}
+	f := &fixture{st: st, hub: h, d: jobs.New(st, h, gr), q: quota.New(st, free, 500, 30*24*time.Hour)}
 	f.am, err = auth.New(st, auth.Config{Quota: f.q})
 	if err != nil {
 		t.Fatalf("auth: %v", err)
@@ -204,6 +204,8 @@ func TestAdminUserHandlers(t *testing.T) {
 		switch path {
 		case "/admin/api/users":
 			handleAdminUsers(f.st)(w, req)
+		case "/admin/api/orders":
+			handleAdminOrders(f.st)(w, req)
 		default:
 			handleAdminUser(f.am)(w, req)
 		}
@@ -212,6 +214,7 @@ func TestAdminUserHandlers(t *testing.T) {
 	for _, c := range []struct{ method, path, body string }{
 		{http.MethodGet, "/admin/api/users", ""},
 		{http.MethodPost, "/admin/api/user/google:1/plan", `{"days":30}`},
+		{http.MethodGet, "/admin/api/orders", ""},
 	} {
 		if resp := call(c.method, c.path, c.body, "").Result(); resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("%s %s without token: %d, want 401", c.method, c.path, resp.StatusCode)
@@ -226,9 +229,16 @@ func TestAdminUserHandlers(t *testing.T) {
 		t.Fatalf("grant: %d %v", resp.StatusCode, decode(t, resp))
 	}
 	granted := decode(t, resp)
-	until, _ := time.Parse(time.RFC3339, granted["plan_until"].(string))
+	plan, _ := granted["plan"].(map[string]any)
+	until, _ := time.Parse(time.RFC3339, plan["until"].(string))
 	if d := time.Until(until); d < 29*24*time.Hour || d > 31*24*time.Hour {
 		t.Fatalf("plan until %v, want about 30 days out", until)
+	}
+
+	resp = call(http.MethodGet, "/admin/api/orders", "", "t0k").Result()
+	var orders []store.Order
+	if err := json.NewDecoder(resp.Body).Decode(&orders); err != nil || len(orders) != 0 {
+		t.Fatalf("orders = %+v, %v, want an empty list", orders, err)
 	}
 
 	resp = call(http.MethodGet, "/admin/api/users", "", "t0k").Result()
@@ -253,8 +263,8 @@ func TestAdminUserHandlers(t *testing.T) {
 	}
 	if resp = call(http.MethodPost, "/admin/api/user/google:1/plan", `{"days":0}`, "t0k").Result(); resp.StatusCode != http.StatusOK {
 		t.Fatalf("revoke: %d", resp.StatusCode)
-	} else if until, _ := time.Parse(time.RFC3339, decode(t, resp)["plan_until"].(string)); !until.IsZero() {
-		t.Fatalf("plan until %v after revoking, want zero", until)
+	} else if plan, _ := decode(t, resp)["plan"].(map[string]any); plan["until"] != "0001-01-01T00:00:00Z" {
+		t.Fatalf("plan after revoking = %v, want no end date", plan)
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 
 	"github.com/Sep121/check-host/internal/server/auth"
 	"github.com/Sep121/check-host/internal/server/geo"
+	"github.com/Sep121/check-host/internal/server/heleket"
 	"github.com/Sep121/check-host/internal/server/hub"
 	"github.com/Sep121/check-host/internal/server/jobs"
 	"github.com/Sep121/check-host/internal/server/quota"
@@ -38,12 +39,15 @@ func main() {
 		"public origin of this site (https://check-host.cv); logins stay off when empty")
 	freeLimit := flag.Int("free-daily-limit", envInt("CH_FREE_DAILY_LIMIT", 5),
 		"free checks per visitor per UTC day, counted per account or per IP address (0 = no limit)")
-	paidLimit := flag.Int("paid-daily-limit", envInt("CH_PAID_DAILY_LIMIT", 500),
-		"checks per UTC day for users with a paid plan (0 = no limit)")
-	planDays := flag.Int("paid-plan-days", envInt("CH_PAID_PLAN_DAYS", 30),
-		"days one payment adds to a paid plan")
+	// what a payment buys, and the gateway that takes it
+	proPrice := flag.Float64("pro-price", envFloat("CH_PRO_PRICE", 1), "price of a paid month, in USD")
+	proTests := flag.Int("pro-tests", envInt("CH_PRO_TESTS", 500), "tests a paid month holds (0 = no limit)")
+	proDays := flag.Int("pro-days", envInt("CH_PRO_DAYS", 30), "days in a paid month")
 	proContact := flag.String("pro-contact", os.Getenv("CH_PRO_CONTACT"),
-		"how unpaid users can upgrade; shown in the UI")
+		"how unpaid users reach the operator; shown when payments are off")
+	heleketMerchant := flag.String("heleket-merchant", os.Getenv("CH_HELEKET_MERCHANT"),
+		"Heleket merchant ID (payments stay off until it and the API key are set)")
+	heleketKey := flag.String("heleket-key", os.Getenv("CH_HELEKET_API_KEY"), "Heleket payment API key")
 	googleID := flag.String("google-client-id", os.Getenv("CH_GOOGLE_CLIENT_ID"), "Google OAuth client ID (empty = Google login off)")
 	googleSecret := flag.String("google-client-secret", os.Getenv("CH_GOOGLE_CLIENT_SECRET"), "Google OAuth client secret")
 	flag.Parse()
@@ -58,13 +62,15 @@ func main() {
 	h := hub.New(st, gr)
 	d := jobs.New(st, h, gr)
 
-	q := quota.New(st, *freeLimit, *paidLimit)
+	month := time.Duration(*proDays) * 24 * time.Hour
+	q := quota.New(st, *freeLimit, *proTests, month)
+	offer := auth.Offer{Price: strconv.FormatFloat(*proPrice, 'f', 2, 64), Currency: "USD", Tests: *proTests, Days: *proDays}
 	am, err := auth.New(st, auth.Config{
 		BaseURL:    *baseURL,
 		Google:     auth.Credentials{ClientID: *googleID, ClientSecret: *googleSecret},
-		PlanDays:   *planDays,
 		Quota:      q,
 		ProContact: *proContact,
+		Pay:        auth.PayConfig{Gateway: heleket.New("", *heleketMerchant, *heleketKey), Offer: offer},
 	})
 	if err != nil {
 		log.Fatalf("auth: %v", err)
@@ -72,8 +78,11 @@ func main() {
 	if (*googleID == "") != (*googleSecret == "") {
 		log.Printf("auth: Google login is off: client id and secret must both be set")
 	}
-	log.Printf("limits: %d free checks/day, %d for paid plans (%d days per payment)",
-		*freeLimit, *paidLimit, *planDays)
+	if (*heleketMerchant == "") != (*heleketKey == "") {
+		log.Printf("payments are off: Heleket merchant id and API key must both be set")
+	}
+	log.Printf("limits: %d free checks/day; a paid month (%d days) holds %d tests for %s %s",
+		*freeLimit, *proDays, *proTests, offer.Price, offer.Currency)
 	janitor, stopJanitor := context.WithCancel(context.Background())
 	defer stopJanitor()
 	am.StartJanitor(janitor)
@@ -95,8 +104,14 @@ func main() {
 		})
 	})
 
-	// who am I, what may I do today, which logins does the site offer
+	// who am I, what may I do today, which logins does the site offer, what is for sale
 	mux.HandleFunc("/api/me", am.HandleMe)
+
+	// payments: /api/buy opens one, /api/order/{id} tells how it is going,
+	// and /pay/heleket/callback is where Heleket announces the result
+	mux.HandleFunc("/api/buy", am.HandleBuy)
+	mux.HandleFunc("/api/order/", am.HandleOrder)
+	mux.HandleFunc("/pay/heleket/callback", am.HandleWebhook)
 
 	mux.HandleFunc("/api/nodes", func(w http.ResponseWriter, r *http.Request) {
 		// public list: live nodes that are active (trial nodes stay hidden)
@@ -194,6 +209,7 @@ func main() {
 	})
 	mux.HandleFunc("/admin/api/users", handleAdminUsers(st))
 	mux.HandleFunc("/admin/api/user/", handleAdminUser(am))
+	mux.HandleFunc("/admin/api/orders", handleAdminOrders(st))
 
 	// static web UI
 	fs := http.FileServer(http.Dir(*webDir))
@@ -232,9 +248,10 @@ func handleCheck(d *jobs.Dispatcher, q *quota.Limiter, am *auth.Manager) http.Ha
 			return
 		}
 		id := am.Identify(r)
-		if err := q.Reserve(id.Subject, id.Limit); err != nil {
+		taken, err := q.Reserve(id.Subject, id.UserKey())
+		if err != nil {
 			if errors.Is(err, quota.ErrExceeded) {
-				used := q.Status(id.Subject, id.Limit)
+				used := taken
 				until := time.Until(used.ResetsAt)
 				if until < 0 {
 					until = 0
@@ -251,13 +268,13 @@ func handleCheck(d *jobs.Dispatcher, q *quota.Limiter, am *auth.Manager) http.Ha
 		}
 		check, assigned, err := d.Create(req.Probe, strings.TrimSpace(req.Target), req.Port, req.MaxNodes, true)
 		if err != nil {
-			q.Release(id.Subject)
+			q.Release(id.Subject, taken) // refused: the test goes back
 			httpError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		// xray targets carry credentials: log the masked display form
 		log.Printf("api: check %s %s %s -> %d nodes (by %s)", check.ID[:8], check.Probe, jobs.DisplayTarget(check), len(assigned), id.Subject)
-		used := q.Status(id.Subject, id.Limit)
+		used := taken
 		w.Header().Set("X-Quota-Limit", strconv.Itoa(used.Limit))
 		w.Header().Set("X-Quota-Remaining", strconv.Itoa(used.Remaining))
 		writeJSON(w, map[string]any{
@@ -291,8 +308,28 @@ func handleAdminUsers(st *store.Store) http.HandlerFunc {
 	}
 }
 
+// handleAdminOrders serves GET /admin/api/orders: every payment, newest first.
+func handleAdminOrders(st *store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !adminOK(r) {
+			httpError(w, http.StatusUnauthorized, "bad admin token")
+			return
+		}
+		all, err := st.AllOrders()
+		if err != nil {
+			httpError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if all == nil {
+			all = []store.Order{}
+		}
+		writeJSON(w, all)
+	}
+}
+
 // handleAdminUser serves /admin/api/user/{key}/{plan|ban|unban}; plan takes
-// POST {"days":N}, which is how a payment taken by hand is recorded.
+// POST {"days":N} and gives a paid month of that length, which is how a
+// payment taken by hand is recorded.
 func handleAdminUser(am *auth.Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !adminOK(r) {
@@ -338,7 +375,7 @@ func handleAdminUser(am *auth.Manager) http.HandlerFunc {
 			httpError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		log.Printf("admin: user %s: %s (plan until %s)", key, action, u.PlanUntil.Format("2006-01-02"))
+		log.Printf("admin: user %s: %s (plan until %s)", key, action, u.Plan.Until.Format("2006-01-02"))
 		writeJSON(w, u)
 	}
 }
@@ -349,6 +386,20 @@ func scope(id auth.Identity) string {
 		return "on this account"
 	}
 	return "from this address"
+}
+
+// envFloat reads a number from the environment, falling back to def.
+func envFloat(key string, def float64) float64 {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || f <= 0 {
+		log.Printf("config: ignoring invalid %s=%q, using %v", key, v, def)
+		return def
+	}
+	return f
 }
 
 // envInt reads an integer setting from the environment, falling back to def.

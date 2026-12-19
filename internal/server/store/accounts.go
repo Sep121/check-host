@@ -17,14 +17,11 @@ type User struct {
 	Email     string    `json:"email,omitempty"`
 	Username  string    `json:"username,omitempty"`
 	Picture   string    `json:"picture,omitempty"`
-	PlanUntil time.Time `json:"plan_until"` // zero = never paid
+	Plan      Plan      `json:"plan"`
 	Banned    bool      `json:"banned"`
 	CreatedAt time.Time `json:"created_at"`
 	LastSeen  time.Time `json:"last_seen"`
 }
-
-// HasPlan reports whether a paid plan is active at t.
-func (u User) HasPlan(t time.Time) bool { return !u.PlanUntil.IsZero() && u.PlanUntil.After(t) }
 
 // Session is one logged-in browser. The cookie carries the raw token; only
 // its hash is persisted (as the bucket key), the same split node credentials
@@ -91,6 +88,33 @@ func (s *Store) AllUsers() ([]User, error) {
 		})
 	})
 	return out, err
+}
+
+// UpdateUser loads the user behind key, lets change edit it and stores the
+// result, all in one transaction: a test taken or a month granted meanwhile
+// is not overwritten by a stale copy. A user that does not exist yet starts
+// as an empty record with that key, so change can tell by Provider or Key
+// whether it is creating one. An error from change stores nothing.
+func (s *Store) UpdateUser(key string, change func(*User) error) (User, error) {
+	var u User
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketUsers)
+		u = User{Key: key}
+		if raw := b.Get([]byte(key)); raw != nil {
+			if err := json.Unmarshal(raw, &u); err != nil {
+				return err
+			}
+		}
+		if err := change(&u); err != nil {
+			return err
+		}
+		buf, err := json.Marshal(u)
+		if err != nil {
+			return err
+		}
+		return b.Put([]byte(key), buf)
+	})
+	return u, err
 }
 
 // ---- sessions ----

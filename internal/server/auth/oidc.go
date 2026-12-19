@@ -1,7 +1,6 @@
-// Package auth signs visitors in with Google or Telegram and keeps their
-// sessions. Both providers speak OpenID Connect (authorization code + PKCE,
-// RS256 identity tokens), so one client serves both; only the endpoints, the
-// credentials and the claim names differ.
+// Package auth signs visitors in with Google and keeps their sessions. It
+// speaks OpenID Connect (authorization code + PKCE, RS256 identity tokens);
+// a provider is the endpoints and credentials that client is pointed at.
 package auth
 
 import (
@@ -33,9 +32,6 @@ type Provider struct {
 	ClientID     string
 	ClientSecret string
 	Scopes       []string
-	// BasicAuth sends the client credentials in the Authorization header
-	// (Telegram) rather than in the request body (Google).
-	BasicAuth bool
 	// Nonce asks the provider to echo a nonce in the identity token.
 	Nonce bool
 }
@@ -55,21 +51,6 @@ func Google(clientID, clientSecret string) *Provider {
 		ClientSecret: clientSecret,
 		Scopes:       []string{"openid", "email", "profile"},
 		Nonce:        true,
-	}
-}
-
-// Telegram returns the provider behind "Log in with Telegram".
-func Telegram(clientID, clientSecret string) *Provider {
-	return &Provider{
-		Name:         "telegram",
-		Issuers:      []string{"https://oauth.telegram.org"},
-		AuthURL:      "https://oauth.telegram.org/auth",
-		TokenURL:     "https://oauth.telegram.org/token",
-		JWKSURL:      "https://oauth.telegram.org/.well-known/jwks.json",
-		ClientID:     clientID,
-		ClientSecret: clientSecret,
-		Scopes:       []string{"openid", "profile"},
-		BasicAuth:    true,
 	}
 }
 
@@ -177,18 +158,13 @@ func (c *oidcClient) exchange(ctx context.Context, code, verifier, redirectURI s
 	form.Set("redirect_uri", redirectURI)
 	form.Set("client_id", c.p.ClientID)
 	form.Set("code_verifier", verifier)
-	if !c.p.BasicAuth {
-		form.Set("client_secret", c.p.ClientSecret)
-	}
+	form.Set("client_secret", c.p.ClientSecret)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.p.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	if c.p.BasicAuth {
-		req.SetBasicAuth(c.p.ClientID, c.p.ClientSecret)
-	}
 	body, status, err := c.do(req)
 	if err != nil {
 		return "", err

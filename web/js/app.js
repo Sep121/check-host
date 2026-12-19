@@ -441,7 +441,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 // allows, how many of today's tests are left, which logins the site offers.
 var me = {
   loaded: false, authenticated: false, user: null, plan: { paid: false }, quota: null,
-  login: { google: false, telegram: false }
+  login: { google: false }
 };
 
 function load_me() {
@@ -469,8 +469,6 @@ var GOOGLE_G =
   '<path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>' +
   '<path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>' +
   '</svg>';
-var TELEGRAM_PLANE =
-  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.9 4.6c.3-1.2-.9-2.2-2-1.7L2.7 9.7c-1.3.5-1.2 2.3.1 2.7l4.6 1.4 1.7 5.4c.4 1.2 1.9 1.4 2.6.5l2.4-2.7 4.7 3.4c1 .7 2.4.2 2.7-1.1z"/></svg>';
 
 function fmt_date(iso) {
   var d = new Date(iso);
@@ -499,7 +497,6 @@ function render_auth() {
 
   var html = '';
   if (me.login.google) html += '<a class="siwg" href="/auth/google/start"><span class="g-badge">' + GOOGLE_G + '</span>Sign in with Google</a>';
-  if (me.login.telegram) html += '<a class="tg-login" href="/auth/telegram/start">' + TELEGRAM_PLANE + 'Log in with Telegram</a>';
   if (!paid) {
     var left = quota_text(me.quota, false);
     if (left) html += '<span class="auth-quota">' + escapeHtml(left) + '</span>';
@@ -524,7 +521,7 @@ function show_limit_banner() {
     text = 'You have used all ' + limit + ' free tests on this account for today. ' +
       (me.pro_contact ? escapeHtml(me.pro_contact) : 'Pro accounts get more tests every day.');
   } else {
-    var can = me.login.google || me.login.telegram;
+    var can = me.login.google;
     text = 'You have used all ' + limit + ' free tests from this address for today. ' +
       (can ? 'Logging in gives you your own free tests.' : 'The limit lifts at midnight UTC.');
   }

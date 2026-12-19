@@ -101,7 +101,7 @@ func TestUnlimitedAndDisabledLimits(t *testing.T) {
 func TestSubjectsAreIndependent(t *testing.T) {
 	f := newFixture(t, 1, 100)
 	f.setClock(t, base)
-	for _, s := range []string{"ip:203.0.113.7", "ip:203.0.113.8", "user:google:1", "user:telegram:1"} {
+	for _, s := range []string{"ip:203.0.113.7", "ip:203.0.113.8", "user:google:1", "user:google:2"} {
 		if err := f.l.Reserve(s, 1); err != nil {
 			t.Fatalf("first reserve for %s: %v", s, err)
 		}

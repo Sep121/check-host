@@ -24,6 +24,7 @@ import (
 // fixture wires the check handler the way main() does, around a real store.
 type fixture struct {
 	st      *store.Store
+	hub     *hub.Hub
 	d       *jobs.Dispatcher
 	q       *quota.Limiter
 	am      *auth.Manager
@@ -39,7 +40,7 @@ func newFixture(t *testing.T, free int) *fixture {
 	t.Cleanup(func() { _ = st.Close() })
 	gr := geo.New() // a loopback node resolves without any network access
 	h := hub.New(st, gr)
-	f := &fixture{st: st, d: jobs.New(st, h, gr), q: quota.New(st, free, 0)}
+	f := &fixture{st: st, hub: h, d: jobs.New(st, h, gr), q: quota.New(st, free, 0)}
 	f.am, err = auth.New(st, auth.Config{Quota: f.q})
 	if err != nil {
 		t.Fatalf("auth: %v", err)
@@ -65,6 +66,15 @@ func (f *fixture) connectNode(t *testing.T) {
 	var welcome proto.Welcome
 	if err := conn.ReadJSON(&welcome); err != nil || welcome.Type != proto.TypeWelcome {
 		t.Fatalf("node welcome = %+v, %v", welcome, err)
+	}
+	// the hub answers a node first and lists it a moment later; until then no
+	// check can pick it
+	deadline := time.Now().Add(2 * time.Second)
+	for f.hub.ConnectedCount() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if f.hub.ConnectedCount() == 0 {
+		t.Fatal("the hub never listed the node")
 	}
 }
 

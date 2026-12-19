@@ -85,7 +85,7 @@ func TestQuotaReleaseAndSeparateSubjects(t *testing.T) {
 
 func TestQuotaDeleteBeforeRemovesWholeDays(t *testing.T) {
 	st := testStore(t)
-	subjects := []string{"ip:203.0.113.1", "ip:203.0.113.2", "ip:203.0.113.3", "user:google:1", "user:telegram:2"}
+	subjects := []string{"ip:203.0.113.1", "ip:203.0.113.2", "ip:203.0.113.3", "user:google:1", "user:google:2"}
 	for _, day := range []string{"20261216", "20261217", "20261218"} {
 		for _, s := range subjects {
 			if _, err := st.QuotaReserve(day+"|"+s, 10); err != nil {
@@ -116,7 +116,7 @@ func TestOAuthStateIsSingleUse(t *testing.T) {
 	st := testStore(t)
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	live := OAuthState{State: "live", Provider: "google", Verifier: "v1", ExpiresAt: now.Add(10 * time.Minute)}
-	stale := OAuthState{State: "stale", Provider: "telegram", Verifier: "v2", ExpiresAt: now.Add(-time.Second)}
+	stale := OAuthState{State: "stale", Provider: "google", Verifier: "v2", ExpiresAt: now.Add(-time.Second)}
 	for _, s := range []OAuthState{live, stale} {
 		if err := st.PutOAuthState(s); err != nil {
 			t.Fatalf("put %s: %v", s.State, err)

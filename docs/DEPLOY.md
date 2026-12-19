@@ -254,10 +254,9 @@ keeps working after an upgrade.
 | `CH_PAID_PLAN_DAYS` | `30` | Days one payment adds. |
 | `CH_PRO_CONTACT` | *(empty)* | How unpaid users can upgrade; shown in the limit message. |
 | `CH_GOOGLE_CLIENT_ID`, `CH_GOOGLE_CLIENT_SECRET` | *(empty)* | Google login; off until both are set. |
-| `CH_TELEGRAM_CLIENT_ID`, `CH_TELEGRAM_CLIENT_SECRET` | *(empty)* | Telegram login; off until both are set. |
 
-The web UI shows a login button for each configured provider and nothing
-otherwise, so the feature can be deployed before the credentials exist.
+The web UI shows the Google button once the credentials are set and nothing
+otherwise, so the feature can be deployed before they exist.
 
 ### The visitor's address
 
@@ -284,23 +283,6 @@ instance that is reachable directly counts every visitor as "the proxy".
    ```
 
 4. Copy the client id and secret into the env file.
-
-### Telegram: Client ID and Client secret
-
-Telegram Login uses OpenID Connect (the old bot-token widget is legacy).
-
-1. Create a bot with **@BotFather** (`/newbot`). Visitors see its name and
-   picture in the login confirmation, so use the site's.
-2. Open the **@BotFather mini app**, select the bot, choose **Login Widget**.
-3. Under **Allowed URLs** add the origin of the site and the redirect URI:
-
-   ```
-   https://your-domain.example
-   https://your-domain.example/auth/telegram/callback
-   ```
-
-4. Leave the signing algorithm at its default (RS256) and copy the client id
-   and secret it shows into the env file.
 
 ### Recording a payment by hand
 

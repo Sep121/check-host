@@ -37,7 +37,6 @@ type fakeIDP struct {
 	mu        sync.Mutex
 	clientID  string
 	secret    string
-	basic     bool
 	challenge string
 	redirect  string
 	iss       string
@@ -78,11 +77,11 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 
 // expect tells the fake what a correct token request looks like and which
 // claim overrides the next identity token carries.
-func (f *fakeIDP) expect(challenge, redirect, iss, clientID, secret string, basic bool, nonce string, claims map[string]any) {
+func (f *fakeIDP) expect(challenge, redirect, iss, clientID, secret, nonce string, claims map[string]any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.challenge, f.redirect, f.iss = challenge, redirect, iss
-	f.clientID, f.secret, f.basic = clientID, secret, basic
+	f.clientID, f.secret = clientID, secret
 	f.nonce, f.claims = nonce, claims
 }
 
@@ -114,13 +113,7 @@ func (f *fakeIDP) token(w http.ResponseWriter, r *http.Request) {
 		reject("invalid_grant", "PKCE verifier does not match the challenge")
 		return
 	}
-	if f.basic {
-		if user, pass, ok := r.BasicAuth(); !ok || user != f.clientID || pass != f.secret {
-			w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
-			reject("invalid_client", "Basic authentication with the client credentials is required")
-			return
-		}
-	} else if r.Form.Get("client_id") != f.clientID || r.Form.Get("client_secret") != f.secret {
+	if r.Form.Get("client_id") != f.clientID || r.Form.Get("client_secret") != f.secret {
 		reject("invalid_client", "client credentials belong in the body")
 		return
 	}
@@ -203,7 +196,7 @@ type fixture struct {
 	now time.Time
 }
 
-func newFixture(t *testing.T, provider string) *fixture {
+func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "auth.db"))
 	if err != nil {
@@ -218,7 +211,6 @@ func newFixture(t *testing.T, provider string) *fixture {
 	m, err := New(st, Config{
 		BaseURL:    "https://check-host.test",
 		Google:     Credentials{ClientID: "client-123", ClientSecret: "secret"},
-		Telegram:   Credentials{ClientID: "123456789", ClientSecret: "tg-secret"},
 		SessionTTL: time.Hour,
 		PlanDays:   30,
 		Quota:      quota.New(st, 5, 500),
@@ -230,10 +222,11 @@ func newFixture(t *testing.T, provider string) *fixture {
 	}
 	f.m = m
 	m.now = func() time.Time { return f.now }
+	m.q.SetClock(m.now) // one clock for sessions and for daily counters
 	for _, c := range m.clients {
 		c.now = m.now
 	}
-	p := m.providers[provider]
+	p := m.providers["google"]
 	p.AuthURL, p.TokenURL, p.JWKSURL = f.idp.srv.URL+"/auth", f.idp.srv.URL+"/token", f.idp.srv.URL+"/jwks"
 	return f
 }
@@ -287,7 +280,7 @@ func (f *fixture) start(t *testing.T, provider string) (*url.URL, *http.Cookie) 
 // like, and which claim overrides the identity token carries.
 func (f *fixture) arm(p *Provider, loc *url.URL, claims map[string]any) {
 	f.idp.expect(loc.Query().Get("code_challenge"), loc.Query().Get("redirect_uri"), p.Issuers[0],
-		p.ClientID, p.ClientSecret, p.BasicAuth, loc.Query().Get("nonce"), claims)
+		p.ClientID, p.ClientSecret, loc.Query().Get("nonce"), claims)
 }
 
 // login drives one complete sign-in and returns the callback's response
@@ -334,142 +327,137 @@ func (f *fixture) users(t *testing.T) []store.User {
 }
 
 func TestAuthorizationRequestAndSession(t *testing.T) {
-	for _, p := range []string{"google", "telegram"} {
-		t.Run(p, func(t *testing.T) {
-			f := newFixture(t, p)
-			prov := f.m.providers[p]
-			loc, oauth := f.start(t, p)
-			q := loc.Query()
-			if loc.Host != f.idp.srv.Listener.Addr().String() || loc.Path != "/auth" {
-				t.Fatalf("redirected to %s, want the provider's authorization endpoint", loc)
-			}
-			if q.Get("response_type") != "code" || q.Get("client_id") != prov.ClientID ||
-				q.Get("redirect_uri") != "https://check-host.test/auth/"+p+"/callback" ||
-				q.Get("code_challenge_method") != "S256" || len(q.Get("state")) != 64 || len(q.Get("code_challenge")) != 43 {
-				t.Fatalf("authorization request = %s", loc.RawQuery)
-			}
-			for _, scope := range prov.Scopes {
-				if !strings.Contains(q.Get("scope"), scope) {
-					t.Fatalf("scope %q missing from %q", scope, q.Get("scope"))
-				}
-			}
-			if got := q.Get("nonce") != ""; got != prov.Nonce {
-				t.Fatalf("nonce present = %v, want %v", got, prov.Nonce)
-			}
-			if oauth == nil || oauth.Value != q.Get("state") || oauth.Path != "/auth" || !oauth.HttpOnly ||
-				!oauth.Secure || oauth.SameSite != http.SameSiteLaxMode || oauth.MaxAge != int(stateTTL.Seconds()) {
-				t.Fatalf("sign-in cookie = %+v, want the state in a Secure HttpOnly Lax cookie scoped to /auth", oauth)
-			}
+	f := newFixture(t)
+	prov := f.m.providers["google"]
+	loc, oauth := f.start(t, "google")
+	q := loc.Query()
+	if loc.Host != f.idp.srv.Listener.Addr().String() || loc.Path != "/auth" {
+		t.Fatalf("redirected to %s, want the provider's authorization endpoint", loc)
+	}
+	if q.Get("response_type") != "code" || q.Get("client_id") != prov.ClientID ||
+		q.Get("redirect_uri") != "https://check-host.test/auth/google/callback" ||
+		q.Get("code_challenge_method") != "S256" || len(q.Get("state")) != 64 || len(q.Get("code_challenge")) != 43 {
+		t.Fatalf("authorization request = %s", loc.RawQuery)
+	}
+	for _, scope := range prov.Scopes {
+		if !strings.Contains(q.Get("scope"), scope) {
+			t.Fatalf("scope %q missing from %q", scope, q.Get("scope"))
+		}
+	}
+	if got := q.Get("nonce"); got == "" {
+		t.Fatal("the Google request must carry a nonce")
+	}
+	if oauth == nil || oauth.Value != q.Get("state") || oauth.Path != "/auth" || !oauth.HttpOnly ||
+		!oauth.Secure || oauth.SameSite != http.SameSiteLaxMode || oauth.MaxAge != int(stateTTL.Seconds()) {
+		t.Fatalf("sign-in cookie = %+v, want the state in a Secure HttpOnly Lax cookie scoped to /auth", oauth)
+	}
 
-			// the provider sends the browser back with its code and our state
-			f.arm(prov, loc, nil)
-			cb := url.Values{"code": {"c0de"}, "state": {q.Get("state")}}
-			w := httptest.NewRecorder()
-			f.m.HandleAuth(w, f.get("/auth/"+p+"/callback?"+cb.Encode(), oauth))
-			resp := w.Result()
-			if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/" {
-				t.Fatalf("callback: status %d -> %q, want 302 to /", resp.StatusCode, resp.Header.Get("Location"))
-			}
-			sess := cookieOf(resp, cookieSession)
-			if sess == nil || len(sess.Value) != sessionTokenHex || !sess.HttpOnly || !sess.Secure ||
-				sess.SameSite != http.SameSiteLaxMode || sess.Path != "/" || sess.MaxAge != 3600 {
-				t.Fatalf("session cookie = %+v, want a 48-hex Secure HttpOnly Lax cookie for 1h", sess)
-			}
-			if c := cookieOf(resp, cookieOAuth); c == nil || c.MaxAge >= 0 {
-				t.Fatal("the sign-in cookie must be expired on the way out")
-			}
-			users := f.users(t)
-			if len(users) != 1 || users[0].Key != p+":user-1" || users[0].Name != "Ada Lovelace" ||
-				users[0].Picture != "https://cdn.example.org/ada.png" || !users[0].LastSeen.Equal(base) {
-				t.Fatalf("stored users = %+v, want one %s:user-1 named Ada Lovelace", users, p)
-			}
-			stored, err := f.st.GetSession(hashToken(sess.Value))
-			if err != nil || stored.UserKey != users[0].Key || stored.IP != "203.0.113.7" || stored.UserAgent != "test-browser" ||
-				!stored.ExpiresAt.Equal(base.Add(time.Hour)) {
-				t.Fatalf("stored session = %+v, %v; want the hash of the cookie value, bound to the user", stored, err)
-			}
+	// the provider sends the browser back with its code and our state
+	f.arm(prov, loc, nil)
+	cb := url.Values{"code": {"c0de"}, "state": {q.Get("state")}}
+	w := httptest.NewRecorder()
+	f.m.HandleAuth(w, f.get("/auth/google/callback?"+cb.Encode(), oauth))
+	resp := w.Result()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/" {
+		t.Fatalf("callback: status %d -> %q, want 302 to /", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	sess := cookieOf(resp, cookieSession)
+	if sess == nil || len(sess.Value) != sessionTokenHex || !sess.HttpOnly || !sess.Secure ||
+		sess.SameSite != http.SameSiteLaxMode || sess.Path != "/" || sess.MaxAge != 3600 {
+		t.Fatalf("session cookie = %+v, want a 48-hex Secure HttpOnly Lax cookie for 1h", sess)
+	}
+	if c := cookieOf(resp, cookieOAuth); c == nil || c.MaxAge >= 0 {
+		t.Fatal("the sign-in cookie must be expired on the way out")
+	}
+	users := f.users(t)
+	if len(users) != 1 || users[0].Key != "google:user-1" || users[0].Name != "Ada Lovelace" ||
+		users[0].Picture != "https://cdn.example.org/ada.png" || !users[0].LastSeen.Equal(base) {
+		t.Fatalf("stored users = %+v, want one google:user-1 named Ada Lovelace", users)
+	}
+	stored, err := f.st.GetSession(hashToken(sess.Value))
+	if err != nil || stored.UserKey != users[0].Key || stored.IP != "203.0.113.7" || stored.UserAgent != "test-browser" ||
+		!stored.ExpiresAt.Equal(base.Add(time.Hour)) {
+		t.Fatalf("stored session = %+v, %v; want the hash of the cookie value, bound to the user", stored, err)
+	}
 
-			req := f.get("/api/me", sess)
-			me := meOf(t, f.m, req)
-			if !me.Authenticated || me.User == nil || me.User.Account != p+":user-1" || me.User.Provider != p ||
-				me.User.Name != "Ada Lovelace" || me.Plan.Paid || !me.Login[p] {
-				t.Fatalf("me after login = %+v", me)
-			}
-			if me.Quota.Limit != 5 || me.Quota.Used != 0 || me.Quota.Remaining != 5 || me.IP != "203.0.113.7" {
-				t.Fatalf("me.quota = %+v, want 0 of 5 free", me.Quota)
-			}
-			if me.Limits != (MeLimits{Free: 5, Paid: 500, PlanDays: 30}) || me.ProContact != "pay the site owner" {
-				t.Fatalf("me.limits/pro = %+v / %q", me.Limits, me.ProContact)
-			}
+	req := f.get("/api/me", sess)
+	me := meOf(t, f.m, req)
+	if !me.Authenticated || me.User == nil || me.User.Account != "google:user-1" || me.User.Provider != "google" ||
+		me.User.Name != "Ada Lovelace" || me.Plan.Paid || !me.Login["google"] {
+		t.Fatalf("me after login = %+v", me)
+	}
+	if me.Quota.Limit != 5 || me.Quota.Used != 0 || me.Quota.Remaining != 5 || me.IP != "203.0.113.7" {
+		t.Fatalf("me.quota = %+v, want 0 of 5 free", me.Quota)
+	}
+	if me.Limits != (MeLimits{Free: 5, Paid: 500, PlanDays: 30}) || me.ProContact != "pay the site owner" {
+		t.Fatalf("me.limits/pro = %+v / %q", me.Limits, me.ProContact)
+	}
 
-			// a second sign-in of the same identity reuses the account, and the
-			// provider's keys are fetched once and then reused
-			if resp, _ := f.login(t, p, nil); resp.StatusCode != http.StatusFound {
-				t.Fatalf("second login: %d", resp.StatusCode)
-			}
-			if len(f.users(t)) != 1 {
-				t.Fatalf("users = %+v, want the same account reused", f.users(t))
-			}
-			f.idp.mu.Lock()
-			defer f.idp.mu.Unlock()
-			if f.idp.tokenHits != 2 || f.idp.jwksHits != 1 {
-				t.Fatalf("provider saw %d token and %d key requests, want 2 and 1", f.idp.tokenHits, f.idp.jwksHits)
-			}
-		})
+	// a second sign-in of the same identity reuses the account, and the
+	// provider's keys are fetched once and then reused
+	if resp, _ := f.login(t, "google", nil); resp.StatusCode != http.StatusFound {
+		t.Fatalf("second login: %d", resp.StatusCode)
+	}
+	if len(f.users(t)) != 1 {
+		t.Fatalf("users = %+v, want the same account reused", f.users(t))
+	}
+	f.idp.mu.Lock()
+	defer f.idp.mu.Unlock()
+	if f.idp.tokenHits != 2 || f.idp.jwksHits != 1 {
+		t.Fatalf("provider saw %d token and %d key requests, want 2 and 1", f.idp.tokenHits, f.idp.jwksHits)
 	}
 }
 
 func TestProfileClaimsAreStoredSafely(t *testing.T) {
-	g := newFixture(t, "google")
-	if resp, _ := g.login(t, "google", map[string]any{"email": "ada@example.org", "email_verified": true}); resp.StatusCode != http.StatusFound {
+	f := newFixture(t)
+	if resp, _ := f.login(t, "google", map[string]any{"email": "ada@example.org", "email_verified": true}); resp.StatusCode != http.StatusFound {
 		t.Fatalf("google callback: %d", resp.StatusCode)
 	}
-	if resp, _ := g.login(t, "google", map[string]any{"email": "unconfirmed@example.org", "email_verified": false}); resp.StatusCode != http.StatusFound {
+	// a later login with an unconfirmed address never wipes a verified one
+	if resp, _ := f.login(t, "google", map[string]any{"email": "unconfirmed@example.org", "email_verified": false}); resp.StatusCode != http.StatusFound {
 		t.Fatalf("google callback: %d", resp.StatusCode)
 	}
-	if users := g.users(t); len(users) != 1 || users[0].Email != "ada@example.org" {
+	if users := f.users(t); len(users) != 1 || users[0].Email != "ada@example.org" {
 		t.Fatalf("users = %+v, want one account keeping only the verified email", users)
 	}
 
-	tg := newFixture(t, "telegram")
-	// Telegram's tokens carry no email; and an unverified one is never stored.
+	// odd profile values: the name is capped, a non-http picture is dropped
 	claims := map[string]any{
 		"name": strings.Repeat("n", 300), "preferred_username": "ada", "picture": "javascript:alert(1)",
-		"email": "unconfirmed@example.org", "email_verified": false,
 	}
-	if resp, _ := tg.login(t, "telegram", claims); resp.StatusCode != http.StatusFound {
-		t.Fatalf("telegram callback: %d", resp.StatusCode)
+	if resp, _ := f.login(t, "google", claims); resp.StatusCode != http.StatusFound {
+		t.Fatalf("google callback: %d", resp.StatusCode)
 	}
-	if users := tg.users(t); len(users) != 1 || users[0].Email != "" || users[0].Username != "ada" ||
-		users[0].Picture != "" || len(users[0].Name) != 200 {
-		t.Fatalf("users = %+v, want the username kept, a non-http picture dropped, no email, the name capped", users)
+	if users := f.users(t); len(users) != 1 || users[0].Username != "ada" ||
+		users[0].Picture != "" || len(users[0].Name) != 200 || users[0].Email != "ada@example.org" {
+		t.Fatalf("users = %+v, want the username kept, a non-http picture dropped, the name capped", users)
 	}
 }
 
+// "aud" may arrive as a string, as a number or as a list of either.
 func TestAudienceForms(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		aud    any
 		accept bool
 	}{
-		{"plain string", "123456789", true},
-		{"number", json.Number("123456789"), true},
-		{"list naming us", []any{"someone-else", "123456789"}, true},
+		{"plain string", "client-123", true},
+		{"number", json.Number("123456789"), false},
+		{"list naming us", []any{"someone-else", "client-123"}, true},
 		{"list without us", []any{"someone-else", "another"}, false},
+		{"missing", nil, false},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newFixture(t, "telegram")
-			f.m.providers["telegram"].ClientID = "123456789"
-			resp, _ := f.login(t, "telegram", map[string]any{"aud": c.aud})
-			if got := resp.StatusCode == http.StatusFound; got != c.accept {
-				t.Fatalf("callback status %d, accepted = %v, want %v", resp.StatusCode, got, c.accept)
-			}
-		})
+		if got := audienceMatches(c.aud, "client-123"); got != c.accept {
+			t.Errorf("%s: audienceMatches = %v, want %v", c.name, got, c.accept)
+		}
+	}
+	if !audienceMatches(json.Number("123456789"), "123456789") {
+		t.Error("a numeric audience naming the client id must be accepted")
 	}
 }
 
 func TestCallbackRefusesForgedOrReplayedState(t *testing.T) {
-	f := newFixture(t, "google")
+	f := newFixture(t)
 	loc, oauth := f.start(t, "google")
 	state := loc.Query().Get("state")
 	cbURL := func(values url.Values, cookies ...*http.Cookie) *httptest.ResponseRecorder {
@@ -551,7 +539,7 @@ func TestCallbackRefusesUntrustedIdentityTokens(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f := newFixture(t, "google")
+			f := newFixture(t)
 			token := c.mint(f.idp)
 			// the fake hands out the prepared token whatever it is asked
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -577,7 +565,7 @@ func TestCallbackRefusesUntrustedIdentityTokens(t *testing.T) {
 }
 
 func TestCallbackRefusesATamperedToken(t *testing.T) {
-	f := newFixture(t, "google")
+	f := newFixture(t)
 	loc, oauth := f.start(t, "google")
 	// a real token whose payload is swapped for another identity, keeping the signature
 	f.idp.mu.Lock()
@@ -603,7 +591,7 @@ func TestCallbackRefusesATamperedToken(t *testing.T) {
 }
 
 func TestPKCEVerifierMustMatchTheChallenge(t *testing.T) {
-	f := newFixture(t, "google")
+	f := newFixture(t)
 	loc, oauth := f.start(t, "google")
 	state := loc.Query().Get("state")
 	f.arm(f.m.providers["google"], loc, nil)
@@ -627,7 +615,7 @@ func TestPKCEVerifierMustMatchTheChallenge(t *testing.T) {
 }
 
 func TestLogoutEndsOnlyTheCallingSession(t *testing.T) {
-	f := newFixture(t, "google")
+	f := newFixture(t)
 	_, ada := f.login(t, "google", nil)
 	_, bob := f.login(t, "google", map[string]any{"sub": "user-2"})
 	do := func(req *http.Request) *httptest.ResponseRecorder {
@@ -678,7 +666,7 @@ func TestLogoutEndsOnlyTheCallingSession(t *testing.T) {
 }
 
 func TestSessionRules(t *testing.T) {
-	f := newFixture(t, "google")
+	f := newFixture(t)
 	_, req := f.login(t, "google", nil)
 	if me := meOf(t, f.m, req); !me.Authenticated {
 		t.Fatal("not signed in right after login")
@@ -711,7 +699,7 @@ func TestSessionRules(t *testing.T) {
 }
 
 func TestIdentifyCountsAnonymousPerAddressAndPaidPerAccount(t *testing.T) {
-	f := newFixture(t, "telegram")
+	f := newFixture(t)
 	anon := f.m.Identify(f.get("/api/me"))
 	if anon.SignedIn || anon.Subject != "ip:203.0.113.7" || anon.Limit != 5 || anon.IP != "203.0.113.7" {
 		t.Fatalf("anonymous identity = %+v", anon)
@@ -726,11 +714,11 @@ func TestIdentifyCountsAnonymousPerAddressAndPaidPerAccount(t *testing.T) {
 		t.Fatal("a malformed session cookie signed someone in")
 	}
 
-	_, req := f.login(t, "telegram", nil)
-	if id := f.m.Identify(req); !id.SignedIn || id.Subject != "user:telegram:user-1" || id.Limit != 5 || id.Paid {
+	_, req := f.login(t, "google", nil)
+	if id := f.m.Identify(req); !id.SignedIn || id.Subject != "user:google:user-1" || id.Limit != 5 || id.Paid {
 		t.Fatalf("signed-in identity = %+v", id)
 	}
-	u, err := f.m.GrantPlan("telegram:user-1", 30)
+	u, err := f.m.GrantPlan("google:user-1", 30)
 	if err != nil {
 		t.Fatalf("grant: %v", err)
 	}
@@ -745,19 +733,19 @@ func TestIdentifyCountsAnonymousPerAddressAndPaidPerAccount(t *testing.T) {
 	}
 	// a second payment extends from the current end, not from today
 	f.tick(10 * 24 * time.Hour)
-	if u, _ = f.m.GrantPlan("telegram:user-1", 30); !u.PlanUntil.Equal(base.Add(60 * 24 * time.Hour)) {
+	if u, _ = f.m.GrantPlan("google:user-1", 30); !u.PlanUntil.Equal(base.Add(60 * 24 * time.Hour)) {
 		t.Fatalf("extended plan until %v, want 60 days after the first payment", u.PlanUntil)
 	}
-	if u, _ = f.m.GrantPlan("telegram:user-1", 0); u.HasPlan(f.now) {
+	if u, _ = f.m.GrantPlan("google:user-1", 0); u.HasPlan(f.now) {
 		t.Fatal("a grant of 0 days must take the plan away")
 	}
-	if _, err := f.m.GrantPlan("telegram:nobody", 30); !errors.Is(err, store.ErrNotFound) {
+	if _, err := f.m.GrantPlan("google:nobody", 30); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("grant to an unknown user: err = %v, want ErrNotFound", err)
 	}
 }
 
 func TestCleanupKeepsWhatIsStillValid(t *testing.T) {
-	f := newFixture(t, "google")
+	f := newFixture(t)
 	_, live := f.login(t, "google", nil)
 	if err := f.st.PutSession(store.Session{TokenHash: "old", UserKey: "google:user-1", ExpiresAt: f.now.Add(-time.Minute)}); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -817,7 +805,7 @@ func TestNewWithoutBaseURLOrCredentialsKeepsLoginsOff(t *testing.T) {
 			t.Errorf("%s: %d, want 404", path, w.Result().StatusCode)
 		}
 	}
-	if me := m.Me(m.Identify(httptest.NewRequest(http.MethodGet, "/", nil))); me.Login["google"] || me.Login["telegram"] || me.Authenticated {
+	if me := m.Me(m.Identify(httptest.NewRequest(http.MethodGet, "/", nil))); me.Login["google"] || me.Authenticated {
 		t.Fatalf("me with logins off = %+v", me)
 	}
 	for _, bad := range []string{"check-host.test", "https://check-host.test/some/path", "https://user@check-host.test", "ftp://check-host.test"} {

@@ -320,16 +320,14 @@ ADMIN_TOKEN=$ADMIN_TOKEN
 # Optional proxy ONLY for the geo-IP lookups, on networks where the geo
 # APIs are blocked or DNS-poisoned (see docs/DEPLOY.md):
 #CH_GEO_PROXY=socks5://127.0.0.1:10808
-# Accounts, daily limits and paid plans (docs/DEPLOY.md section 11). A login
-# stays off until CH_BASE_URL and that provider's client id + secret are set.
+# Accounts, daily limits and paid plans (docs/DEPLOY.md section 11). Google
+# login stays off until CH_BASE_URL and the client id + secret are set.
 #CH_BASE_URL=https://your-domain.example
 #CH_FREE_DAILY_LIMIT=5
 #CH_PAID_DAILY_LIMIT=500
 #CH_PAID_PLAN_DAYS=30
 #CH_GOOGLE_CLIENT_ID=
 #CH_GOOGLE_CLIENT_SECRET=
-#CH_TELEGRAM_CLIENT_ID=
-#CH_TELEGRAM_CLIENT_SECRET=
 EOF
     chmod 600 "$ENV_FILE"
     echo "==> generated ADMIN_TOKEN in $ENV_FILE (mode 600)"

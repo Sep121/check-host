@@ -38,11 +38,10 @@ type Credentials struct {
 }
 
 // Config configures the login manager. Without a BaseURL no login can be
-// started, and a provider stays off until both of its credentials are set.
+// started, and Google login stays off until both of its credentials are set.
 type Config struct {
 	BaseURL    string // public origin of the site, e.g. https://check-host.cv
 	Google     Credentials
-	Telegram   Credentials
 	SessionTTL time.Duration // zero = 30 days
 	PlanDays   int           // days one payment adds (shown to the user)
 	// Quota and IPs decide what a request is counted on.
@@ -104,12 +103,9 @@ func New(st *store.Store, cfg Config) (*Manager, error) {
 		return nil, fmt.Errorf("auth: base URL %q is not an origin like https://example.org", cfg.BaseURL)
 	}
 	m.secure = u.Scheme == "https"
-	for _, p := range []*Provider{Google(cfg.Google.ClientID, cfg.Google.ClientSecret),
-		Telegram(cfg.Telegram.ClientID, cfg.Telegram.ClientSecret)} {
-		if p.enabled() {
-			m.providers[p.Name] = p
-			m.clients[p.Name] = newOIDCClient(p)
-		}
+	if p := Google(cfg.Google.ClientID, cfg.Google.ClientSecret); p.enabled() {
+		m.providers[p.Name] = p
+		m.clients[p.Name] = newOIDCClient(p)
 	}
 	return m, nil
 }
@@ -354,7 +350,7 @@ func (m *Manager) Me(id Identity) Me {
 	out := Me{
 		Quota:      m.q.Status(id.Subject, id.Limit),
 		IP:         id.IP,
-		Login:      map[string]bool{"google": false, "telegram": false},
+		Login:      map[string]bool{"google": false},
 		Limits:     MeLimits{Free: m.q.LimitFor(false), Paid: m.q.LimitFor(true), PlanDays: m.planDays},
 		ProContact: m.proContact,
 	}

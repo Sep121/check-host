@@ -26,7 +26,7 @@ in the familiar check-host style UI.
 go run ./cmd/server -addr :8080 -db data.db -web ./web
 # enable the admin API
 ADMIN_TOKEN=change-me go run ./cmd/server
-# switch on "Sign in with Google" / "Log in with Telegram" (needs https + provider credentials)
+# switch on "Sign in with Google" (needs https + the Google credentials)
 CH_BASE_URL=https://your-host CH_GOOGLE_CLIENT_ID=… CH_GOOGLE_CLIENT_SECRET=… go run ./cmd/server
 ```
 
@@ -95,7 +95,7 @@ same node id. Point it somewhere else with `-server ws://your-host/ws/node`.
 | `POST /api/check` | `{probe: ping\|http\|tcp\|udp\|dns\|xray, target, port?, max_nodes?}` → `{request_id, quota, ...}`. Each call is one test against the caller's daily limit; over the limit it answers `429` with `Retry-After` |
 | `GET /api/check/{id}` | report with one row per node (status, rtt, resolved IP) |
 | `GET /api/me` | who is signed in, today's remaining tests, which logins the site offers |
-| `GET /auth/{google\|telegram}/start` | begin a sign-in (OpenID Connect); the provider returns to `/auth/{provider}/callback` |
+| `GET /auth/google/start` | begin a sign-in (OpenID Connect); Google returns to `/auth/google/callback` |
 | `POST /auth/logout` | end the session |
 | `GET /api/nodes` | active node list (country, city, ISP, ASN) |
 | `GET /api/health` | liveness + connected node count |
@@ -118,10 +118,9 @@ tests (`CH_FREE_DAILY_LIMIT`, default 5) that resets at 00:00 UTC:
 A check that does not start — over the limit, an invalid target, no node
 online — never uses up a test.
 
-Signing in is **Sign in with Google** or **Log in with Telegram** (both speak
-OpenID Connect, see `internal/server/auth`). A provider stays off until its
-credentials are set; Google and Telegram are separate accounts. The settings and
-where the credentials come from are in [docs/DEPLOY.md](docs/DEPLOY.md), section 11.
+Signing in is **Sign in with Google** (OpenID Connect, see
+`internal/server/auth`). It stays off until its credentials are set. The settings
+and where the credentials come from are in [docs/DEPLOY.md](docs/DEPLOY.md), section 11.
 
 There is no payment gateway yet. An operator who takes a payment by hand records
 it with `POST /admin/api/user/{account}/plan {"days":30}`; the account key is

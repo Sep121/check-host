@@ -46,8 +46,6 @@ func main() {
 		"how unpaid users can upgrade; shown in the UI")
 	googleID := flag.String("google-client-id", os.Getenv("CH_GOOGLE_CLIENT_ID"), "Google OAuth client ID (empty = Google login off)")
 	googleSecret := flag.String("google-client-secret", os.Getenv("CH_GOOGLE_CLIENT_SECRET"), "Google OAuth client secret")
-	telegramID := flag.String("telegram-client-id", os.Getenv("CH_TELEGRAM_CLIENT_ID"), "Telegram Login client ID (empty = Telegram login off)")
-	telegramSecret := flag.String("telegram-client-secret", os.Getenv("CH_TELEGRAM_CLIENT_SECRET"), "Telegram Login client secret")
 	flag.Parse()
 
 	st, err := store.Open(*dbPath)
@@ -64,7 +62,6 @@ func main() {
 	am, err := auth.New(st, auth.Config{
 		BaseURL:    *baseURL,
 		Google:     auth.Credentials{ClientID: *googleID, ClientSecret: *googleSecret},
-		Telegram:   auth.Credentials{ClientID: *telegramID, ClientSecret: *telegramSecret},
 		PlanDays:   *planDays,
 		Quota:      q,
 		ProContact: *proContact,
@@ -72,11 +69,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("auth: %v", err)
 	}
-	for name, c := range map[string]auth.Credentials{"google": {ClientID: *googleID, ClientSecret: *googleSecret},
-		"telegram": {ClientID: *telegramID, ClientSecret: *telegramSecret}} {
-		if (c.ClientID == "") != (c.ClientSecret == "") {
-			log.Printf("auth: %s login is off: client id and secret must both be set", name)
-		}
+	if (*googleID == "") != (*googleSecret == "") {
+		log.Printf("auth: Google login is off: client id and secret must both be set")
 	}
 	log.Printf("limits: %d free checks/day, %d for paid plans (%d days per payment)",
 		*freeLimit, *paidLimit, *planDays)
@@ -89,7 +83,7 @@ func main() {
 	// node connections
 	mux.HandleFunc("/ws/node", h.HandleWS)
 
-	// accounts: /auth/{google|telegram}/{start|callback} and /auth/logout
+	// accounts: /auth/google/{start|callback} and /auth/logout
 	mux.HandleFunc("/auth/", am.HandleAuth)
 
 	// ---- public API ----

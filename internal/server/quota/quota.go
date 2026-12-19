@@ -27,6 +27,14 @@ func New(st *store.Store, free, paid int) *Limiter {
 	return &Limiter{st: st, free: free, paid: paid, now: time.Now}
 }
 
+// SetClock makes the limiter read the time from now, so a test can move the
+// day. Call it before the limiter is in use.
+func (l *Limiter) SetClock(now func() time.Time) {
+	if now != nil {
+		l.now = now
+	}
+}
+
 // Status is what the UI shows about a subject's allowance.
 type Status struct {
 	Used      int       `json:"used"`
